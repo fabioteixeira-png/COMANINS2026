@@ -537,6 +537,7 @@ service cloud.firestore {
           'acceptanceCriterion', 'maxBlowdownPercent',
           'regulatorMode', 'regulatorActuation',
           'accuracyClass', 'subdivision', 'mpe', 'temperature', 'humidity',
+          'unitNegative', 'rangeMin',
           'calibrationRangeMin', 'calibrationRangeMax', 'calibrationRange', 'isCustomCalibrationRange',
           'calibrationLocation', 'calibrationProcedure',
           'manualCalibrationDateAllowed', 'reissueSuggestedCalibrationDate',

@@ -1633,13 +1633,7 @@
                             <option value="">Selecione a unidade...</option>
                             {Array.from(
                               new Set([
-                                "mmHg",
-                                "inHg",
-                                "bar",
-                                "psi",
-                                "kPa",
-                                "mbar",
-                                "kgf/cm²",
+                                ...MANOVACUOMETRO_NEGATIVE_UNIT_OPTIONS,
                                 ...(dropdownOptions.unidade || []),
                               ]),
                             ).map((opt, i) => (

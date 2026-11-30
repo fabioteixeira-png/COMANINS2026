@@ -518,10 +518,141 @@ export interface CalibrationReport {
   calibrationRangeMin?: number;
   calibrationRangeMax?: number;
   calibrationRange?: string;
+  unitNegative?: string;
   isCustomCalibrationRange?: boolean;
   hasCustomCalibrationRange?: boolean;
   calibrationLocation?: string;
   calibrationProcedure?: string;
+}
+
+export const MANOVACUOMETRO_NEGATIVE_UNIT_OPTIONS = [
+  'mmHg',
+  'cmHg',
+  'inHg',
+  'polHg',
+  'kgf/cm²',
+  'bar',
+  'mbar',
+  'psi',
+  'kPa',
+  'MPa',
+  'mmH2O',
+] as const;
+
+export function resolveManovacuometroUnitNegative(
+  unitNegative?: string | null,
+  unitPositive?: string | null,
+  rangeMin?: number | null,
+): string {
+  const explicit = String(unitNegative || '').trim();
+  if (explicit) return explicit;
+  const minVal = Number(rangeMin) || 0;
+  if (minVal <= -500) return 'mmHg';
+  if (minVal <= -70 && minVal >= -80) return 'cmHg';
+  if (minVal <= -25 && minVal >= -35) return 'inHg';
+  return String(unitPositive || '').trim() || 'mmHg';
+}
+
+export function getManovacuometroVacuumDivisor(
+  unitNegative?: string | null,
+  unitPositive?: string | null,
+  rangeMin?: number | null,
+): number {
+  const resolvedNeg = resolveManovacuometroUnitNegative(unitNegative, unitPositive, rangeMin)
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .replace('²', '2');
+  const resolvedPos = String(unitPositive || 'kgf/cm²')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .replace('²', '2');
+
+  if (resolvedNeg === resolvedPos) return 1;
+  const isBarOrKgfPos =
+    !resolvedPos ||
+    resolvedPos.includes('kgf') ||
+    resolvedPos === 'bar' ||
+    resolvedPos === 'barg';
+
+  if (isBarOrKgfPos) {
+    if (resolvedNeg === 'mmhg' || resolvedNeg === 'torr') return 760;
+    if (resolvedNeg === 'cmhg') return 76;
+    if (resolvedNeg === 'inhg' || resolvedNeg === 'polhg') return 29.92;
+    if (resolvedNeg === 'mbar') return 1000;
+    if (resolvedNeg === 'kpa') return 100;
+    if (resolvedNeg === 'psi' || resolvedNeg === 'psig') return 14.5038;
+    if (resolvedNeg === 'mmh2o' || resolvedNeg === 'mmca') return 10000;
+    if (resolvedNeg === 'cmh2o' || resolvedNeg === 'cmca') return 1000;
+    if (resolvedNeg === 'mpa') return 0.1;
+    if (resolvedNeg.includes('kgf') || resolvedNeg === 'bar') return 1;
+  }
+
+  const unitPerBar: Record<string, number> = {
+    mmhg: 760,
+    torr: 760,
+    cmhg: 76,
+    inhg: 29.92,
+    polhg: 29.92,
+    mbar: 1000,
+    kpa: 100,
+    psi: 14.5038,
+    psig: 14.5038,
+    mmh2o: 10000,
+    mmca: 10000,
+    cmh2o: 1000,
+    cmca: 1000,
+    mpa: 0.1,
+    bar: 1,
+    barg: 1,
+    'kgf/cm2': 1,
+    'kg/cm2': 1,
+    kgf: 1,
+  };
+  const negFactor = unitPerBar[resolvedNeg];
+  const posFactor = unitPerBar[resolvedPos];
+  if (negFactor && posFactor && posFactor > 0) {
+    return negFactor / posFactor;
+  }
+
+  const minVal = Number(rangeMin) || 0;
+  if (minVal <= -500) return 760;
+  if (minVal <= -70 && minVal >= -80) return 76;
+  if (minVal <= -25) return 29.92;
+  return 1;
+}
+
+export function getManovacuometroEffectiveSpan(
+  rangeMin?: number | null,
+  rangeMax?: number | null,
+  unitNegative?: string | null,
+  unitPositive?: string | null,
+  isManovacuometro?: boolean,
+): number {
+  const minVal = Number(rangeMin) || 0;
+  const maxVal = Number(rangeMax) || 0;
+  if (isManovacuometro && minVal < 0) {
+    const div = getManovacuometroVacuumDivisor(unitNegative, unitPositive, minVal);
+    return Math.abs(minVal) / (div > 0 ? div : 1) + Math.abs(maxVal) || 1;
+  }
+  return Math.abs(maxVal - minVal) || 1;
+}
+
+export function getDefaultVacuumLimitForUnit(unitNegative: string): number {
+  const u = String(unitNegative || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .replace('²', '2');
+  if (u === 'mmhg' || u === 'torr') return -760;
+  if (u === 'cmhg') return -76;
+  if (u === 'inhg' || u === 'polhg') return -30;
+  if (u === 'mbar' || u === 'cmh2o' || u === 'cmca') return -1000;
+  if (u === 'kpa') return -100;
+  if (u === 'psi' || u === 'psig') return -14.5;
+  if (u === 'mmh2o' || u === 'mmca') return -10000;
+  if (u === 'mpa') return -0.1;
+  return -1;
 }
 
 export const CALIBRATION_LOCATION_LABORATORY =

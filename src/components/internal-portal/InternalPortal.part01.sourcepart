@@ -225,6 +225,11 @@ import {
   CALIBRATION_LOCATION_LABORATORY,
   CALIBRATION_LOCATION_FIELD,
   CALIBRATION_LOCATION_OPTIONS,
+  MANOVACUOMETRO_NEGATIVE_UNIT_OPTIONS,
+  resolveManovacuometroUnitNegative,
+  getManovacuometroVacuumDivisor,
+  getManovacuometroEffectiveSpan,
+  getDefaultVacuumLimitForUnit,
   resolveCalibrationProcedure,
   calculateGumPointUncertainty,
 } from "../types";
@@ -1893,6 +1898,26 @@ export default function InternalPortal({
       conexao: instrument.conexao || "",
       diametro: instrument.diametro || "",
       unit: instrument.unit || "",
+      unitNegative:
+        instrument.unitNegative ||
+        instrument.registrationSnapshot?.data?.unitNegative ||
+        (instrument.typeSpec === "manovacuometro" ||
+        (instrument.description || "").toLowerCase().includes("manovacu") ||
+        Number(instrument.rangeMin) < 0
+          ? resolveManovacuometroUnitNegative(
+              instrument.unitNegative,
+              instrument.unit,
+              instrument.rangeMin,
+            )
+          : ""),
+      rangeMin:
+        instrument.rangeMin !== undefined && instrument.rangeMin !== null
+          ? String(instrument.rangeMin)
+          : "",
+      rangeMax:
+        instrument.rangeMax !== undefined && instrument.rangeMax !== null
+          ? String(instrument.rangeMax)
+          : "",
       subdivision:
         instrument.subdivision !== undefined && instrument.subdivision !== null
           ? String(instrument.subdivision)
@@ -2014,10 +2039,26 @@ export default function InternalPortal({
         return;
       }
     }
+    const rawRangeMin = String(adminCorrectionForm.rangeMin ?? "").trim();
+    if (rawRangeMin !== "") {
+      const parsedMin = Number(rawRangeMin.replace(",", "."));
+      if (!Number.isFinite(parsedMin)) {
+        setAdminCorrectionError("Informe um valor numérico válido para a Faixa Mínima (Escala Negativa / Inicial).");
+        return;
+      }
+    }
+    const rawRangeMax = String(adminCorrectionForm.rangeMax ?? "").trim();
+    if (rawRangeMax !== "") {
+      const parsedMax = Number(rawRangeMax.replace(",", "."));
+      if (!Number.isFinite(parsedMax)) {
+        setAdminCorrectionError("Informe um valor numérico válido para a Faixa Máxima (Escala Positiva / Final).");
+        return;
+      }
+    }
     setAdminCorrectionSaving(true);
     setAdminCorrectionError("");
     try {
-      const changes = {
+      const changes: Record<string, any> = {
         tag: String(adminCorrectionForm.tag || ""),
         description: String(adminCorrectionForm.description || ""),
         brand: String(adminCorrectionForm.brand || ""),
@@ -2027,6 +2068,7 @@ export default function InternalPortal({
         conexao: String(adminCorrectionForm.conexao || ""),
         diametro: String(adminCorrectionForm.diametro || ""),
         unit: String(adminCorrectionForm.unit || ""),
+        unitNegative: String(adminCorrectionForm.unitNegative || ""),
         subdivision: rawSubdiv,
         observacoes: String(adminCorrectionForm.observacoes || ""),
         photoRegistration: String(adminCorrectionForm.photoRegistration || ""),
@@ -2034,6 +2076,12 @@ export default function InternalPortal({
         photoCalibrated: String(adminCorrectionForm.photoCalibrated || ""),
         photoCalibratedPath: String(adminCorrectionForm.photoCalibratedPath || ""),
       };
+      if (rawRangeMin !== "") {
+        changes.rangeMin = Number(rawRangeMin.replace(",", "."));
+      }
+      if (rawRangeMax !== "") {
+        changes.rangeMax = Number(rawRangeMax.replace(",", "."));
+      }
       const response = await authJsonFetch(
         `/api/internal/instruments/${encodeURIComponent(adminCorrectionTarget.id)}/admin-correction`,
         {
@@ -2457,6 +2505,7 @@ export default function InternalPortal({
   const [benchMpe, setBenchMpe] = useState<number>(1.0);
   const [benchCalibrationRangeMin, setBenchCalibrationRangeMin] = useState<string | number>("");
   const [benchCalibrationRangeMax, setBenchCalibrationRangeMax] = useState<string | number>("");
+  const [benchUnitNegative, setBenchUnitNegative] = useState<string>("mmHg");
   const [isCustomCalibrationRange, setIsCustomCalibrationRange] = useState<boolean>(false);
   const [benchCalibrationLocation, setBenchCalibrationLocation] = useState<string>(
     CALIBRATION_LOCATION_LABORATORY,
@@ -2667,10 +2716,13 @@ export default function InternalPortal({
 
     let fe = Math.max(Math.abs(maxVal), Math.abs(minVal));
     if (type === "manovacuometro") {
-      let minInMaxUnit = Math.abs(minVal);
-      if (minVal <= -700) minInMaxUnit = Math.abs(minVal) / 760;
-      else if (minVal <= -25) minInMaxUnit = Math.abs(minVal) / 29.92;
-      fe = minInMaxUnit + Math.abs(maxVal);
+      fe = getManovacuometroEffectiveSpan(
+        minVal,
+        maxVal,
+        inst?.unitNegative,
+        inst?.unit,
+        true,
+      );
     } else if (minVal < 0 && maxVal > 0) {
       fe = Math.abs(maxVal - minVal);
     }
@@ -2857,6 +2909,68 @@ export default function InternalPortal({
     const origMin = Number(activeInst.rangeMin) || 0;
     const origMax = Number(activeInst.rangeMax) || 0;
     handleApplyCustomCalibrationRange(origMin, origMax);
+  };
+
+  const handleManovacuometroNegativeScaleChange = (
+    nextUnitNeg: string,
+    explicitMinVal?: string | number,
+  ) => {
+    const activeInst = instruments.find((i) => i.id === selectedInstId);
+    if (!activeInst) return;
+    setBenchUnitNegative(nextUnitNeg);
+
+    const currentMax =
+      benchCalibrationRangeMax !== "" && !isNaN(Number(benchCalibrationRangeMax))
+        ? Number(benchCalibrationRangeMax)
+        : Number(activeInst.rangeMax) || 0;
+
+    let targetMinNum: number;
+    if (explicitMinVal !== undefined) {
+      const rawStr = String(explicitMinVal).trim().replace(",", ".");
+      setBenchCalibrationRangeMin(explicitMinVal);
+      if (rawStr === "" || rawStr === "-" || isNaN(Number(rawStr))) {
+        return;
+      }
+      targetMinNum = Number(rawStr);
+    } else {
+      const curMin =
+        benchCalibrationRangeMin !== "" && !isNaN(Number(benchCalibrationRangeMin))
+          ? Number(benchCalibrationRangeMin)
+          : Number(activeInst.rangeMin) || 0;
+      const standardDefaults = [-760, -76, -30, -29.92, -1, -1000, -100, -14.5, -10000, -0.1, 0];
+      const isStandardDefault = standardDefaults.some((d) => Math.abs(curMin - d) < 0.05);
+      targetMinNum = isStandardDefault ? getDefaultVacuumLimitForUnit(nextUnitNeg) : curMin;
+      setBenchCalibrationRangeMin(targetMinNum);
+    }
+
+    if (targetMinNum >= currentMax) return;
+
+    const instWithNeg = { ...activeInst, unitNegative: nextUnitNeg, rangeMin: targetMinNum };
+    const newPts = generatePointsForRange(
+      targetMinNum,
+      currentMax,
+      benchPointCount,
+      "manovacuometro",
+      instWithNeg,
+    );
+    // Preserva leituras já digitadas nos pontos positivos/zero quando aplicável
+    const mergedPts = newPts.map((np: any, idx: number) => {
+      const oldPt = benchPoints[idx];
+      if (oldPt && Number(np.nominal) >= 0 && Number(oldPt.nominal) === Number(np.nominal)) {
+        return { ...oldPt, nominal: np.nominal };
+      }
+      return np;
+    });
+    setBenchPoints(mergedPts);
+
+    const resolvedAcc = resolveAccuracyAndMpeForType(
+      "manovacuometro",
+      instWithNeg,
+      targetMinNum,
+      currentMax,
+    );
+    setBenchAccuracyClass(resolvedAcc.accuracyClass);
+    setBenchMpe(resolvedAcc.mpe);
   };
 
   // Settings - Standards form state
@@ -4073,6 +4187,12 @@ Status atual: ${e.status}.`,
         setBenchCalibrationRangeMin(initialCalMin);
         setBenchCalibrationRangeMax(initialCalMax);
         setIsCustomCalibrationRange(hasCustomCalibrationDefined);
+        const initialUnitNegative = resolveManovacuometroUnitNegative(
+          inst.unitNegative || (inst as any).registrationSnapshot?.data?.unitNegative,
+          inst.unit,
+          initialCalMin,
+        );
+        setBenchUnitNegative(initialUnitNegative);
 
         const min = initialCalMin;
         const max = initialCalMax;
@@ -4086,7 +4206,12 @@ Status atual: ${e.status}.`,
               : midPoint,
         );
 
-        const resolvedAcc = resolveAccuracyAndMpeForType(detectedType, inst, min, max);
+        const resolvedAcc = resolveAccuracyAndMpeForType(
+          detectedType,
+          { ...inst, unitNegative: initialUnitNegative },
+          min,
+          max,
+        );
         setBenchAccuracyClass(resolvedAcc.accuracyClass);
         setBenchMpe(resolvedAcc.mpe);
         setBenchSubdivision(
@@ -6977,13 +7102,20 @@ Status atual: ${e.status}.`,
         body: JSON.stringify({
           instrumentId: selectedInstId,
           instrumentType: selectedInstrumentType,
-          unitNegative: activeInst?.unitNegative || (selectedInstrumentType === "manovacuometro" ? "mmHg" : undefined),
+          unitNegative:
+            selectedInstrumentType === "manovacuometro"
+              ? benchUnitNegative || activeInst?.unitNegative || "mmHg"
+              : activeInst?.unitNegative,
           outputSignal: selectedInstrumentType === "transmissor" ? benchOutputSignal : undefined,
           standardSlots,
           standardIds,
           calibrationRangeMin: benchCalibrationRangeMin !== "" ? Number(benchCalibrationRangeMin) : undefined,
           calibrationRangeMax: benchCalibrationRangeMax !== "" ? Number(benchCalibrationRangeMax) : undefined,
-          isCustomCalibrationRange,
+          isCustomCalibrationRange:
+            isCustomCalibrationRange ||
+            (selectedInstrumentType === "manovacuometro" &&
+              benchCalibrationRangeMin !== "" &&
+              Number(benchCalibrationRangeMin) !== Number(activeInst?.rangeMin)),
         }),
       });
       standardRangeValidation = validation;
@@ -7068,7 +7200,17 @@ Status atual: ${e.status}.`,
             benchCalibrationRangeMax !== "" && !isNaN(Number(benchCalibrationRangeMax))
               ? Number(benchCalibrationRangeMax)
               : Number(activeInst?.rangeMax) || 0;
-          const spanRaw = Math.abs((Number(activeInst?.rangeMax) || 0) - (Number(activeInst?.rangeMin) || 0)) || 1;
+          const effUnitNeg =
+            selectedInstrumentType === "manovacuometro"
+              ? benchUnitNegative || activeInst?.unitNegative || "mmHg"
+              : activeInst?.unitNegative;
+          const spanRaw = getManovacuometroEffectiveSpan(
+            minRaw,
+            maxRaw,
+            effUnitNeg,
+            activeInst?.unit,
+            selectedInstrumentType === "manovacuometro",
+          );
           const mpeRaw = benchMpe !== undefined && benchMpe !== null ? Number(benchMpe) : Number(activeInst?.mpe) || 0;
           const res =
             !isNaN(parsedBenchSubdiv) && parsedBenchSubdiv > 0
@@ -7110,9 +7252,13 @@ Status atual: ${e.status}.`,
                 : 0;
             let localHyst = Math.max(h1, h2, h3);
             if (selectedInstrumentType === "manovacuometro" && Number(p.nominal) < 0) {
-              const scaleDiv = minRaw <= -700 ? 760 : minRaw <= -25 ? 29.92 : 1;
-              uA = uA / scaleDiv;
-              localHyst = localHyst / scaleDiv;
+              const scaleDiv = getManovacuometroVacuumDivisor(
+                effUnitNeg,
+                activeInst?.unit,
+                minRaw,
+              );
+              uA = uA / (scaleDiv > 0 ? scaleDiv : 1);
+              localHyst = localHyst / (scaleDiv > 0 ? scaleDiv : 1);
             }
             return calculateGumPointUncertainty({
               uA,
@@ -7134,14 +7280,7 @@ Status atual: ${e.status}.`,
           computedCoverageFactorK = dominantPoint ? dominantPoint.kFactor : 2.0;
           computedEffectiveDegreesOfFreedom =
             dominantPoint && Number.isFinite(dominantPoint.veff) ? dominantPoint.veff : undefined;
-          const effSpan =
-            selectedInstrumentType === "manovacuometro" && minRaw < 0
-              ? (minRaw <= -700
-                  ? Math.abs(minRaw) / 760
-                  : minRaw <= -25
-                    ? Math.abs(minRaw) / 29.92
-                    : Math.abs(minRaw)) + Math.abs(maxRaw) || 100
-              : Math.abs(maxRaw - minRaw) || 100;
+          const effSpan = spanRaw || 100;
           computedExpandedUncertaintyPct = Number(
             ((computedMaxExpandedUncertainty / effSpan) * 100).toFixed(2),
           );
@@ -7275,6 +7414,10 @@ Status atual: ${e.status}.`,
             benchCalibrationRangeMin !== "" && benchCalibrationRangeMax !== ""
               ? `${benchCalibrationRangeMin} a ${benchCalibrationRangeMax} ${activeInst?.unit || ""}`
               : undefined,
+          unitNegative:
+            selectedInstrumentType === "manovacuometro"
+              ? benchUnitNegative || activeInst?.unitNegative || "mmHg"
+              : activeInst?.unitNegative,
           isCustomCalibrationRange,
           calibrationLocation:
             benchCalibrationLocation || CALIBRATION_LOCATION_LABORATORY,
@@ -7289,6 +7432,31 @@ Status atual: ${e.status}.`,
             startInfo?.technicianName || benchTechnician || currentUser?.name,
           auditReferenceNumber: generatedCertNumber,
         });
+
+        if (selectedInstrumentType === "manovacuometro") {
+          const nextNegUnit = benchUnitNegative || activeInst?.unitNegative || "mmHg";
+          const nextNegMin =
+            benchCalibrationRangeMin !== "" && !isNaN(Number(benchCalibrationRangeMin))
+              ? Number(benchCalibrationRangeMin)
+              : Number(activeInst?.rangeMin);
+          if (
+            nextNegUnit !== activeInst?.unitNegative ||
+            (Number.isFinite(nextNegMin) && nextNegMin !== Number(activeInst?.rangeMin))
+          ) {
+            await authJsonFetch(
+              `/api/internal/instruments/${encodeURIComponent(selectedInstId)}/sync-negative-scale`,
+              {
+                method: "POST",
+                body: JSON.stringify({
+                  unitNegative: nextNegUnit,
+                  rangeMin: Number.isFinite(nextNegMin) ? nextNegMin : undefined,
+                }),
+              },
+            ).catch((syncErr) => {
+              console.warn("Não foi possível sincronizar a escala negativa no instrumento:", syncErr);
+            });
+          }
+        }
 
         // Update certificate sequence if a new one was generated
         if (isNewNumber) {
@@ -7551,6 +7719,10 @@ Recomenda-se manutenção/diagnóstico, ajuste quando aplicável e posterior rec
             benchCalibrationRangeMin !== "" && benchCalibrationRangeMax !== ""
               ? `${benchCalibrationRangeMin} a ${benchCalibrationRangeMax} ${activeInst?.unit || ""}`
               : undefined,
+          unitNegative:
+            selectedInstrumentType === "manovacuometro"
+              ? benchUnitNegative || activeInst?.unitNegative || "mmHg"
+              : activeInst?.unitNegative,
           isCustomCalibrationRange: isCustomCalibrationRange,
           calibrationLocation:
             benchCalibrationLocation || CALIBRATION_LOCATION_LABORATORY,

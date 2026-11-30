@@ -4107,6 +4107,9 @@ const ADMIN_INSTRUMENT_CORRECTION_FIELDS = new Set([
   'conexao',
   'diametro',
   'unit',
+  'unitNegative',
+  'rangeMin',
+  'rangeMax',
   'subdivision',
   'observacoes',
   'photoRegistration',
@@ -4124,7 +4127,10 @@ const ADMIN_INSTRUMENT_CORRECTION_LABELS: Record<string, string> = {
   material: 'Material',
   conexao: 'Conexão',
   diametro: 'Diâmetro',
-  unit: 'Unidade',
+  unit: 'Unidade (Faixa Positiva)',
+  unitNegative: 'Unidade da Faixa Negativa (Escala Vácuo)',
+  rangeMin: 'Faixa Mínima (Escala Negativa / Inicial)',
+  rangeMax: 'Faixa Máxima (Escala Positiva / Final)',
   subdivision: 'Subdivisão (Menor Divisão de Escala)',
   observacoes: 'Observações cadastrais',
   photoRegistration: 'Foto de cadastro',
@@ -4202,6 +4208,19 @@ app.post(
           }
           continue;
         }
+        if (key === 'rangeMin' || key === 'rangeMax') {
+          const rawRangeVal = value == null ? '' : String(value).trim();
+          if (rawRangeVal === '') continue;
+          const parsedRangeVal = Number(rawRangeVal.replace(',', '.'));
+          if (!Number.isFinite(parsedRangeVal)) {
+            return res.status(400).json({
+              error: 'INVALID_RANGE_VALUE',
+              message: `Informe um valor numérico válido para ${ADMIN_INSTRUMENT_CORRECTION_LABELS[key] || key}.`,
+            });
+          }
+          normalizedChanges[key] = parsedRangeVal;
+          continue;
+        }
         let nextValue = value == null ? '' : String(value);
         if (key === 'tag' || key === 'model' || key === 'serialNumber') nextValue = nextValue.trim().toUpperCase();
         else nextValue = nextValue.trim();
@@ -4258,31 +4277,55 @@ app.post(
         }
 
         let registrationSnapshotModified = false;
+        const snapshotSyncKeys = ['subdivision', 'unit', 'unitNegative', 'rangeMin', 'rangeMax'] as const;
+        const hasSnapshotSyncField = snapshotSyncKeys.some((k) =>
+          Object.prototype.hasOwnProperty.call(effectiveChanges, k),
+        );
         if (
-          Object.prototype.hasOwnProperty.call(effectiveChanges, 'subdivision') &&
+          hasSnapshotSyncField &&
           before.registrationSnapshot &&
           typeof before.registrationSnapshot === 'object' &&
           before.registrationSnapshot.data &&
           typeof before.registrationSnapshot.data === 'object'
         ) {
+          const nextSnapshotData: Record<string, any> = {
+            ...before.registrationSnapshot.data,
+          };
+          for (const k of snapshotSyncKeys) {
+            if (Object.prototype.hasOwnProperty.call(effectiveChanges, k)) {
+              nextSnapshotData[k] = effectiveChanges[k];
+            }
+          }
           effectiveChanges.registrationSnapshot = {
             ...before.registrationSnapshot,
-            data: {
-              ...before.registrationSnapshot.data,
-              subdivision: effectiveChanges.subdivision,
-            },
+            data: nextSnapshotData,
           };
           registrationSnapshotModified = true;
         }
 
         let calibrationReportsModified = false;
-        if (Object.prototype.hasOwnProperty.call(effectiveChanges, 'subdivision')) {
+        if (
+          Object.prototype.hasOwnProperty.call(effectiveChanges, 'subdivision') ||
+          Object.prototype.hasOwnProperty.call(effectiveChanges, 'unitNegative') ||
+          Object.prototype.hasOwnProperty.call(effectiveChanges, 'rangeMin') ||
+          Object.prototype.hasOwnProperty.call(effectiveChanges, 'rangeMax')
+        ) {
           const activeReports = reportsSnapshot.docs.filter((docSnapshot) => docSnapshot.data()?.isDeleted !== true);
           for (const reportDoc of activeReports) {
-            transaction.update(reportDoc.ref, {
-              subdivision: effectiveChanges.subdivision,
-              updatedAt: nowIso,
-            });
+            const reportUpdatePayload: Record<string, any> = { updatedAt: nowIso };
+            if (Object.prototype.hasOwnProperty.call(effectiveChanges, 'subdivision')) {
+              reportUpdatePayload.subdivision = effectiveChanges.subdivision;
+            }
+            if (Object.prototype.hasOwnProperty.call(effectiveChanges, 'unitNegative')) {
+              reportUpdatePayload.unitNegative = effectiveChanges.unitNegative;
+            }
+            if (Object.prototype.hasOwnProperty.call(effectiveChanges, 'rangeMin')) {
+              reportUpdatePayload.calibrationRangeMin = effectiveChanges.rangeMin;
+            }
+            if (Object.prototype.hasOwnProperty.call(effectiveChanges, 'rangeMax')) {
+              reportUpdatePayload.calibrationRangeMax = effectiveChanges.rangeMax;
+            }
+            transaction.update(reportDoc.ref, reportUpdatePayload);
             calibrationReportsModified = true;
           }
         }
@@ -4319,6 +4362,79 @@ app.post(
         return res.status(409).json({ error: 'CALIBRATION_NOT_FINALIZED', message: 'Use a edição normal antes da conclusão da calibração.' });
       }
       console.error('Instrument admin correction failed:', error);
+      return res.status(500).json({ error: 'INTERNAL_SERVER_ERROR' });
+    }
+  },
+);
+
+app.post(
+  '/api/internal/instruments/:instrumentId/sync-negative-scale',
+  requireAuth,
+  requireInternalAccount,
+  async (req: AuthRequest, res) => {
+    if (!firestoreDb) return res.status(503).json({ error: 'FIRESTORE_UNAVAILABLE' });
+    const instrumentId = asLimitedString(req.params.instrumentId, 180);
+    if (!instrumentId) return res.status(400).json({ error: 'INVALID_INSTRUMENT_ID' });
+
+    const unitNegative = asLimitedString(req.body?.unitNegative, 60);
+    const rawRangeMin = req.body?.rangeMin;
+    const parsedRangeMin =
+      rawRangeMin !== undefined && rawRangeMin !== null && String(rawRangeMin).trim() !== ''
+        ? Number(String(rawRangeMin).replace(',', '.'))
+        : undefined;
+
+    if (!unitNegative && (parsedRangeMin === undefined || !Number.isFinite(parsedRangeMin))) {
+      return res.status(400).json({ error: 'NO_VALID_SCALE_CHANGES' });
+    }
+
+    try {
+      const instrumentRef = firestoreDb.collection('instruments').doc(instrumentId);
+      const nowIso = new Date().toISOString();
+      let updatedInstrument: any = null;
+
+      await firestoreDb.runTransaction(async (transaction) => {
+        const snapshot = await transaction.get(instrumentRef);
+        if (!snapshot.exists) {
+          const err: any = new Error('INSTRUMENT_NOT_FOUND');
+          err.code = 'INSTRUMENT_NOT_FOUND';
+          throw err;
+        }
+        const before: any = snapshot.data() || {};
+        const updates: Record<string, any> = { updatedAt: nowIso };
+        if (unitNegative) {
+          updates.unitNegative = unitNegative;
+        }
+        if (parsedRangeMin !== undefined && Number.isFinite(parsedRangeMin)) {
+          updates.rangeMin = parsedRangeMin;
+        }
+        if (
+          before.registrationSnapshot &&
+          typeof before.registrationSnapshot === 'object' &&
+          before.registrationSnapshot.data &&
+          typeof before.registrationSnapshot.data === 'object'
+        ) {
+          updates.registrationSnapshot = {
+            ...before.registrationSnapshot,
+            data: {
+              ...before.registrationSnapshot.data,
+              ...(unitNegative ? { unitNegative } : {}),
+              ...(parsedRangeMin !== undefined && Number.isFinite(parsedRangeMin)
+                ? { rangeMin: parsedRangeMin }
+                : {}),
+            },
+          };
+        }
+        transaction.update(instrumentRef, updates);
+        updatedInstrument = { id: snapshot.id, ...before, ...updates };
+      });
+
+      return res.json({ success: true, instrument: updatedInstrument });
+    } catch (error: any) {
+      const code = String(error?.code || error?.message || '');
+      if (code.includes('INSTRUMENT_NOT_FOUND')) {
+        return res.status(404).json({ error: 'INSTRUMENT_NOT_FOUND' });
+      }
+      console.error('Failed to sync manovacuometro negative scale:', error);
       return res.status(500).json({ error: 'INTERNAL_SERVER_ERROR' });
     }
   },
@@ -9745,7 +9861,9 @@ function canonicalMeasurementUnit(unitValue: unknown): string {
     // Em cadastros antigos é comum "kgf" ser usado como abreviação operacional de kgf/cm².
     'kgf': 'kgf/cm2',
     'mmhg': 'mmhg',
+    'cmhg': 'cmhg',
     'inhg': 'inhg',
+    'polhg': 'inhg',
     'mmh2o': 'mmh2o',
     'mmca': 'mmh2o',
     'cmh2o': 'cmh2o',
@@ -9780,7 +9898,7 @@ function canonicalMeasurementUnit(unitValue: unknown): string {
 function measurementDomainFromUnit(unitValue: unknown): 'pressure' | 'temperature' | 'current' | 'voltage' | 'resistance' | 'unknown' {
   const unit = canonicalMeasurementUnit(unitValue);
   if (!unit) return 'unknown';
-  if (['bar', 'mbar', 'psi', 'kpa', 'mpa', 'pa', 'kgf/cm2', 'mmhg', 'inhg', 'mmh2o', 'cmh2o', 'mh2o', 'inh2o', 'atm', 'torr'].includes(unit)) return 'pressure';
+  if (['bar', 'mbar', 'psi', 'kpa', 'mpa', 'pa', 'kgf/cm2', 'mmhg', 'cmhg', 'inhg', 'mmh2o', 'cmh2o', 'mh2o', 'inh2o', 'atm', 'torr'].includes(unit)) return 'pressure';
   if (['°c', '°f', 'k'].includes(unit)) return 'temperature';
   if (unit === 'ma' || unit === 'a' || unit.includes('amp')) return 'current';
   if (unit === 'v' || unit === 'mv' || unit.includes('volt')) return 'voltage';
@@ -9790,7 +9908,7 @@ function measurementDomainFromUnit(unitValue: unknown): 'pressure' | 'temperatur
 
 function measurementDomainFromText(value: unknown): 'pressure' | 'temperature' | 'current' | 'voltage' | 'resistance' | 'unknown' {
   const text = String(value || '').toLowerCase();
-  if (/press[aã]o|man[oô]metro|vac[uú]o|\bbar\b|\bmbar\b|\bpsi\b|\bkpa\b|\bmpa\b|mmhg|inhg|h2o|mmca|mca|kgf|pressostato|psv|pcv|regulador/.test(text)) return 'pressure';
+  if (/press[aã]o|man[oô]metro|vac[uú]o|\bbar\b|\bmbar\b|\bpsi\b|\bkpa\b|\bmpa\b|mmhg|cmhg|inhg|polhg|h2o|mmca|mca|kgf|pressostato|psv|pcv|regulador/.test(text)) return 'pressure';
   if (/temperatura|term[oô]metro|termopar|pt100|rtd|°c|celsius|termostato/.test(text)) return 'temperature';
   if (/\bma\b|corrente|amper/.test(text)) return 'current';
   if (/\bmv\b|\bvolt|tens[aã]o/.test(text)) return 'voltage';
@@ -9809,6 +9927,7 @@ export function toCanonicalValue(value: number, unitValue: unknown): { domain: s
     pa: 0.00001,
     'kgf/cm2': 0.980665,
     mmhg: 0.0013332239,
+    cmhg: 0.013332239,
     inhg: 0.0338638867,
     mmh2o: 0.0000980665,
     cmh2o: 0.000980665,
@@ -9858,7 +9977,8 @@ function extractMeasurementUnitFromRange(raw: string): { unit: string; matchedTe
     { regex: /(?<![a-z])cm\s*ca(?![a-z])/i, unit: 'cmh2o' },
     { regex: /(?<![a-z])m\s*ca(?![a-z])/i, unit: 'mh2o' },
     { regex: /(?<![a-z])mm\s*hg(?![a-z])/i, unit: 'mmhg' },
-    { regex: /(?<![a-z])in\s*hg(?![a-z])/i, unit: 'inhg' },
+    { regex: /(?<![a-z])cm\s*hg(?![a-z])/i, unit: 'cmhg' },
+    { regex: /(?<![a-z])(?:in|pol)\s*hg(?![a-z])/i, unit: 'inhg' },
     { regex: /(?<![a-z])mbar(?![a-z])/i, unit: 'mbar' },
     { regex: /(?<![a-z])mpa(?![a-z])/i, unit: 'mpa' },
     { regex: /(?<![a-z])kpa(?![a-z])/i, unit: 'kpa' },
@@ -10241,9 +10361,14 @@ app.post("/api/validate-calibration-standards", requireAuth, requireInternalAcco
       effectiveMin >= -765 &&
       ['kgf/cm2', 'bar', 'psi', 'mpa', 'kpa'].includes(canonicalPosUnit)
         ? 'mmHg'
-        : isCompoundVacuumScale && effectiveMin === -30 && canonicalPosUnit === 'psi'
-          ? 'inHg'
-          : instrumentUnit);
+        : isCompoundVacuumScale &&
+            effectiveMin <= -70 &&
+            effectiveMin >= -80 &&
+            ['kgf/cm2', 'bar', 'psi', 'mpa', 'kpa'].includes(canonicalPosUnit)
+          ? 'cmHg'
+          : isCompoundVacuumScale && effectiveMin === -30 && ['psi', 'kgf/cm2', 'bar'].includes(canonicalPosUnit)
+            ? 'inHg'
+            : instrumentUnit);
     const instrumentMinUnit = effectiveMin < 0 && inferredNegUnit ? inferredNegUnit : instrumentUnit;
 
     const instrumentMinCanonical = toCanonicalValue(effectiveMin, instrumentMinUnit);

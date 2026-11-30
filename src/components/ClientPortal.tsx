@@ -37,6 +37,9 @@ import {
   CalibrationReport,
   RncReport,
   CALIBRATION_LOCATION_LABORATORY,
+  resolveManovacuometroUnitNegative,
+  getManovacuometroVacuumDivisor,
+  getManovacuometroEffectiveSpan,
   resolveCalibrationProcedure,
   calculateGumPointUncertainty,
 } from '../types';
@@ -1040,7 +1043,39 @@ export default function ClientPortal({
               let maxHysteresis = 0;
               let maxRepeatability = 0;
               let maxAbsError = 0;
-              let span = Math.abs((inst?.rangeMax || 0) - (inst?.rangeMin || 0)) || 1;
+              const isClientManovacuometro =
+                clientInstrumentType === 'manovacuometro' ||
+                inst?.typeSpec === 'manovacuometro' ||
+                (inst?.description || '').toLowerCase().includes('manovacu');
+              const certRangeMin =
+                selectedReport?.calibrationRangeMin !== undefined &&
+                selectedReport?.calibrationRangeMin !== null &&
+                !isNaN(Number(selectedReport.calibrationRangeMin))
+                  ? Number(selectedReport.calibrationRangeMin)
+                  : Number(inst?.rangeMin) || 0;
+              const certRangeMax =
+                selectedReport?.calibrationRangeMax !== undefined &&
+                selectedReport?.calibrationRangeMax !== null &&
+                !isNaN(Number(selectedReport.calibrationRangeMax))
+                  ? Number(selectedReport.calibrationRangeMax)
+                  : Number(inst?.rangeMax) || 0;
+              const certUnitNegative = resolveManovacuometroUnitNegative(
+                selectedReport?.unitNegative ||
+                  inst?.unitNegative ||
+                  (inst as any)?.registrationSnapshot?.data?.unitNegative,
+                inst?.unit,
+                certRangeMin,
+              );
+              const certVacuumDivisor = isClientManovacuometro
+                ? getManovacuometroVacuumDivisor(certUnitNegative, inst?.unit, certRangeMin)
+                : 1;
+              let span = getManovacuometroEffectiveSpan(
+                certRangeMin,
+                certRangeMax,
+                certUnitNegative,
+                inst?.unit,
+                isClientManovacuometro,
+              );
               const mpeVal = ((selectedReport as any)?.mpe !== undefined && (selectedReport as any)?.mpe !== null && (selectedReport as any)?.mpe !== '') 
                 ? Number((selectedReport as any).mpe) 
                 : (inst?.mpe !== undefined && inst?.mpe !== null && (inst?.mpe as any) !== '') 
@@ -1080,10 +1115,8 @@ export default function ClientPortal({
                  const avg = count > 0 ? sum / count : 0;
                  const absErr = count > 0 ? Math.abs(nominal - avg) : (p.error !== undefined ? Math.abs(p.error) : 0);
                  let normalizedAbsErr = absErr;
-                 if (inst?.typeSpec === 'manovacuometro' && nominal < 0) {
-                    const minVal = inst?.rangeMin || 0;
-                    if (minVal <= -700) normalizedAbsErr = absErr / 760;
-                    else if (minVal <= -25) normalizedAbsErr = absErr / 29.92;
+                 if (isClientManovacuometro && nominal < 0) {
+                    normalizedAbsErr = certVacuumDivisor > 0 ? absErr / certVacuumDivisor : absErr;
                  }
                  if (count > 0 && normalizedAbsErr > maxAbsError) {
                     maxAbsError = normalizedAbsErr;
@@ -1095,10 +1128,8 @@ export default function ClientPortal({
                  if (a1 !== null && d1 !== null) {
                     let hyst1 = Math.abs(d1 - a1);
                     let normalizedHyst1 = hyst1;
-                    if (inst?.typeSpec === 'manovacuometro' && nominal < 0) {
-                       const minVal = inst?.rangeMin || 0;
-                       if (minVal <= -700) normalizedHyst1 = hyst1 / 760;
-                       else if (minVal <= -25) normalizedHyst1 = hyst1 / 29.92;
+                    if (isClientManovacuometro && nominal < 0) {
+                       normalizedHyst1 = certVacuumDivisor > 0 ? hyst1 / certVacuumDivisor : hyst1;
                     }
                     if (normalizedHyst1 > maxHysteresis) maxHysteresis = normalizedHyst1;
                     localHyst = Math.max(localHyst, hyst1);
@@ -1109,10 +1140,8 @@ export default function ClientPortal({
                  if (a2 !== null && d2 !== null) {
                     let hyst2 = Math.abs(d2 - a2);
                     let normalizedHyst2 = hyst2;
-                    if (inst?.typeSpec === 'manovacuometro' && nominal < 0) {
-                       const minVal = inst?.rangeMin || 0;
-                       if (minVal <= -700) normalizedHyst2 = hyst2 / 760;
-                       else if (minVal <= -25) normalizedHyst2 = hyst2 / 29.92;
+                    if (isClientManovacuometro && nominal < 0) {
+                       normalizedHyst2 = certVacuumDivisor > 0 ? hyst2 / certVacuumDivisor : hyst2;
                     }
                     if (normalizedHyst2 > maxHysteresis) maxHysteresis = normalizedHyst2;
                     localHyst = Math.max(localHyst, hyst2);
@@ -1120,10 +1149,8 @@ export default function ClientPortal({
                  if (a3 !== null && d3 !== null) {
                     let hyst3 = Math.abs(d3 - a3);
                     let normalizedHyst3 = hyst3;
-                    if (inst?.typeSpec === 'manovacuometro' && nominal < 0) {
-                       const minVal = inst?.rangeMin || 0;
-                       if (minVal <= -700) normalizedHyst3 = hyst3 / 760;
-                       else if (minVal <= -25) normalizedHyst3 = hyst3 / 29.92;
+                    if (isClientManovacuometro && nominal < 0) {
+                       normalizedHyst3 = certVacuumDivisor > 0 ? hyst3 / certVacuumDivisor : hyst3;
                     }
                     if (normalizedHyst3 > maxHysteresis) maxHysteresis = normalizedHyst3;
                     localHyst = Math.max(localHyst, hyst3);
@@ -1133,20 +1160,16 @@ export default function ClientPortal({
                  const ascVals = [a1, a2, a3].filter((v): v is number => v !== null && !isNaN(v));
                  if (ascVals.length >= 2) {
                     let repAsc = Math.max(...ascVals) - Math.min(...ascVals);
-                    if (inst?.typeSpec === 'manovacuometro' && nominal < 0) {
-                       const minVal = inst?.rangeMin || 0;
-                       if (minVal <= -700) repAsc = repAsc / 760;
-                       else if (minVal <= -25) repAsc = repAsc / 29.92;
+                    if (isClientManovacuometro && nominal < 0) {
+                       repAsc = certVacuumDivisor > 0 ? repAsc / certVacuumDivisor : repAsc;
                     }
                     if (repAsc > maxRepeatability) maxRepeatability = repAsc;
                  }
                  const descVals = [d1, d2, d3].filter((v): v is number => v !== null && !isNaN(v));
                  if (descVals.length >= 2) {
                     let repDesc = Math.max(...descVals) - Math.min(...descVals);
-                    if (inst?.typeSpec === 'manovacuometro' && nominal < 0) {
-                       const minVal = inst?.rangeMin || 0;
-                       if (minVal <= -700) repDesc = repDesc / 760;
-                       else if (minVal <= -25) repDesc = repDesc / 29.92;
+                    if (isClientManovacuometro && nominal < 0) {
+                       repDesc = certVacuumDivisor > 0 ? repDesc / certVacuumDivisor : repDesc;
                     }
                     if (repDesc > maxRepeatability) maxRepeatability = repDesc;
                  }
@@ -1160,15 +1183,9 @@ export default function ClientPortal({
 
                  let normalizedUA = uA;
                  let normalizedLocalHyst = localHyst;
-                 if (inst?.typeSpec === 'manovacuometro' && nominal < 0) {
-                   const minVal = inst?.rangeMin || 0;
-                   if (minVal <= -700) {
-                     normalizedUA = uA / 760;
-                     normalizedLocalHyst = localHyst / 760;
-                   } else if (minVal <= -25) {
-                     normalizedUA = uA / 29.92;
-                     normalizedLocalHyst = localHyst / 29.92;
-                   }
+                 if (isClientManovacuometro && nominal < 0) {
+                   normalizedUA = certVacuumDivisor > 0 ? uA / certVacuumDivisor : uA;
+                   normalizedLocalHyst = certVacuumDivisor > 0 ? localHyst / certVacuumDivisor : localHyst;
                  }
 
                  // --- CÁLCULO DA INCERTEZA EXPANDIDA (ABNT NBR ISO/IEC 17025 & GUM / NIT-DICLA-021) ---
@@ -1294,8 +1311,9 @@ export default function ClientPortal({
                         <p><span className="font-bold">Marca:</span> {inst?.brand || 'Não Consta'}</p>
                         <p><span className="font-bold">Modelo:</span> {inst?.model || 'Não Consta'}</p>
                         <p><span className="font-bold">Nº Série:</span> {inst?.serialNumber || 'NAO CONSTA'}</p>
-                        <p><span className="font-bold">Faixa Nominal:</span> {inst?.rangeMin} {inst?.typeSpec === 'manovacuometro' || (inst?.description || '').toLowerCase().includes('manovacu') ? (inst?.unitNegative || 'mmHg') : ''} a {inst?.rangeMax} {inst?.unit}</p>
-                        {((selectedReport?.calibrationRangeMin !== undefined && selectedReport?.calibrationRangeMax !== undefined && (selectedReport.calibrationRangeMin !== inst?.rangeMin || selectedReport.calibrationRangeMax !== inst?.rangeMax)) ||
+                        <p><span className="font-bold">Faixa Nominal:</span> {isClientManovacuometro ? certRangeMin : inst?.rangeMin} {isClientManovacuometro ? certUnitNegative : ''} a {isClientManovacuometro ? certRangeMax : inst?.rangeMax} {inst?.unit}</p>
+                        {!isClientManovacuometro &&
+                          ((selectedReport?.calibrationRangeMin !== undefined && selectedReport?.calibrationRangeMax !== undefined && (selectedReport.calibrationRangeMin !== inst?.rangeMin || selectedReport.calibrationRangeMax !== inst?.rangeMax)) ||
                           ((inst as any)?.calibrationRangeMin !== undefined && (inst as any)?.calibrationRangeMax !== undefined && ((inst as any).calibrationRangeMin !== inst?.rangeMin || (inst as any).calibrationRangeMax !== inst?.rangeMax))) && (
                           <p className="font-bold text-slate-900 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 inline-block">
                             <span className="font-bold text-amber-900">Faixa Calibrada:</span> {selectedReport?.calibrationRangeMin ?? (inst as any)?.calibrationRangeMin} a {selectedReport?.calibrationRangeMax ?? (inst as any)?.calibrationRangeMax} {inst?.unit}
@@ -1652,8 +1670,8 @@ export default function ClientPortal({
                                     <td className="p-1 border border-slate-300">{point.count > 0 ? point.avg.toFixed(2) : '-'}</td>
                                     <td className="p-1 border border-slate-300">{point.count > 0 ? (point.err > 0 ? `+${point.err}` : point.err) : '-'}</td>
                                     <td className="p-1 border border-slate-300">
-                                      {(inst?.typeSpec === 'manovacuometro' || (inst?.description || '').toLowerCase().includes('manovacu')) && point.nominal < 0
-                                        ? (inst?.unitNegative || (inst?.rangeMin && inst.rangeMin <= -700 ? 'mmHg' : inst?.rangeMin && inst.rangeMin <= -25 ? 'inHg' : inst?.unit || 'mmHg'))
+                                      {isClientManovacuometro && point.nominal < 0
+                                        ? certUnitNegative
                                         : inst?.unit}
                                     </td>
                                   </tr>
@@ -1662,7 +1680,7 @@ export default function ClientPortal({
                             </table>
 
                             <div className="mt-4 font-bold text-[10px] space-y-0.5">
-                              <p>Índice de Classe (%): {classPct.toFixed(2)}</p>
+                              <p>Maior Erro (%): {classPct.toFixed(2)}</p>
                               <p>Repetitividade (%): {repPct.toFixed(3)}</p>
                               <p>Histerese (%): {hysteresisPct.toFixed(2)}</p>
                               {hasSubdivision && (

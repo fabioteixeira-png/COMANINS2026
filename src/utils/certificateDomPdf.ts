@@ -362,9 +362,10 @@ const measureResultsPageBreak = (
     }
   }
 
-  const table = Array.from(root.querySelectorAll("table")).find((candidate) =>
-    candidate.nextElementSibling?.textContent?.includes("Índice de Classe"),
-  );
+  const table = Array.from(root.querySelectorAll("table")).find((candidate) => {
+    const nextText = candidate.nextElementSibling?.textContent || "";
+    return nextText.includes("Maior Erro") || nextText.includes("Índice de Classe");
+  });
   const continuation = table?.nextElementSibling;
   if (!table || !(continuation instanceof HTMLElement)) return undefined;
 

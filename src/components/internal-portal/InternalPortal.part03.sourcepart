@@ -429,14 +429,32 @@
                                         benchCalibrationRangeMax !== ""
                                           ? Number(benchCalibrationRangeMax)
                                           : Number(activeInst.rangeMax) || 0;
+                                      const nextUnitNeg = resolveManovacuometroUnitNegative(
+                                        benchUnitNegative || activeInst.unitNegative,
+                                        activeInst.unit,
+                                        effMin,
+                                      );
+                                      if (t === "manovacuometro") {
+                                        setBenchUnitNegative(nextUnitNeg);
+                                      }
                                       const resolvedAcc = resolveAccuracyAndMpeForType(
                                         t,
-                                        activeInst,
+                                        { ...activeInst, unitNegative: nextUnitNeg },
                                         effMin,
                                         effMax,
                                       );
                                       setBenchAccuracyClass(resolvedAcc.accuracyClass);
                                       setBenchMpe(resolvedAcc.mpe);
+                                      if (t === "manometro" || t === "manovacuometro" || t === "termometro") {
+                                        const pts = generatePointsForRange(
+                                          effMin,
+                                          effMax,
+                                          benchPointCount,
+                                          t,
+                                          { ...activeInst, unitNegative: nextUnitNeg },
+                                        );
+                                        setBenchPoints(pts);
+                                      }
 
                                       if (t === "transmissor") {
                                         const sigCfg = getTransmitterSignalConfig(nextSignal);
@@ -605,14 +623,53 @@
                                   </select>
                                 </div>
                                 {selectedInstrumentType === "manovacuometro" && (
-                                  <div>
-                                    <label className="block text-slate-600 font-bold mb-1">
-                                      Unidade Escala Negativa
-                                    </label>
-                                    <div className="bg-amber-50 border border-amber-300 rounded px-2.5 py-1.5 text-amber-900 font-bold text-xs flex items-center justify-between">
-                                      <span>{activeInst?.unitNegative || "mmHg"}</span>
-                                      <span className="text-[10px] text-amber-700 font-normal">Escala Vácuo</span>
+                                  <div className="bg-amber-50/80 border border-amber-300 rounded-lg p-2.5 space-y-2">
+                                    <div className="grid grid-cols-2 gap-2">
+                                      <div>
+                                        <label className="block text-amber-950 font-bold mb-1 text-[11px]">
+                                          Unidade Escala Negativa *
+                                        </label>
+                                        <select
+                                          value={benchUnitNegative || activeInst?.unitNegative || "mmHg"}
+                                          onChange={(e) =>
+                                            handleManovacuometroNegativeScaleChange(e.target.value)
+                                          }
+                                          className="w-full bg-white border border-amber-400 rounded px-2 py-1.5 text-amber-950 font-bold text-xs focus:ring-2 focus:ring-amber-500"
+                                        >
+                                          {Array.from(
+                                            new Set([
+                                              ...MANOVACUOMETRO_NEGATIVE_UNIT_OPTIONS,
+                                              ...(dropdownOptions.unidade || []),
+                                            ]),
+                                          ).map((opt) => (
+                                            <option key={opt} value={opt}>
+                                              {opt}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                      <div>
+                                        <label className="block text-amber-950 font-bold mb-1 text-[11px]">
+                                          Faixa Escala Negativa *
+                                        </label>
+                                        <input
+                                          type="number"
+                                          step="any"
+                                          value={benchCalibrationRangeMin}
+                                          onChange={(e) =>
+                                            handleManovacuometroNegativeScaleChange(
+                                              benchUnitNegative || activeInst?.unitNegative || "mmHg",
+                                              e.target.value,
+                                            )
+                                          }
+                                          className="w-full bg-white border border-amber-400 rounded px-2 py-1.5 text-amber-950 font-mono font-bold text-xs focus:ring-2 focus:ring-amber-500"
+                                          placeholder="Ex: -760, -76, -1"
+                                        />
+                                      </div>
                                     </div>
+                                    <p className="text-[10px] text-amber-800 leading-tight">
+                                      Escala de Vácuo editável (ex.: <strong>-760 mmHg</strong>, <strong>-76 cmHg</strong>, <strong>-30 inHg</strong> ou <strong>-1 kgf/cm²</strong>). Os pontos negativos são recalculados automaticamente.
+                                    </p>
                                   </div>
                                 )}
                                 <div>
@@ -657,16 +714,23 @@
                                       onChange={(e) => {
                                         const val = e.target.value;
                                         setBenchAccuracyClass(val);
+                                        const effMin =
+                                          benchCalibrationRangeMin !== "" &&
+                                          !isNaN(Number(benchCalibrationRangeMin))
+                                            ? Number(benchCalibrationRangeMin)
+                                            : Number(activeInst?.rangeMin) || 0;
+                                        const effMax =
+                                          benchCalibrationRangeMax !== "" &&
+                                          !isNaN(Number(benchCalibrationRangeMax))
+                                            ? Number(benchCalibrationRangeMax)
+                                            : Number(activeInst?.rangeMax) || 0;
                                         const fe = activeInst
-                                          ? Math.max(
-                                              Math.abs(
-                                                Number(activeInst.rangeMax) ||
-                                                  0,
-                                              ),
-                                              Math.abs(
-                                                Number(activeInst.rangeMin) ||
-                                                  0,
-                                              ),
+                                          ? getManovacuometroEffectiveSpan(
+                                              effMin,
+                                              effMax,
+                                              benchUnitNegative || activeInst.unitNegative,
+                                              activeInst.unit,
+                                              selectedInstrumentType === "manovacuometro",
                                             )
                                           : 100;
                                         let pct = 1.0;
@@ -1302,23 +1366,40 @@
                                 Capacidade Nominal do Instrumento
                               </label>
                               <div className="bg-slate-100 border border-slate-300 rounded px-2.5 py-1.5 text-slate-700 font-mono font-bold">
-                                {activeInst.rangeMin} a {activeInst.rangeMax} {activeInst.unit}
+                                {activeInst.rangeMin}{" "}
+                                {selectedInstrumentType === "manovacuometro"
+                                  ? benchUnitNegative || activeInst.unitNegative || "mmHg"
+                                  : ""}{" "}
+                                a {activeInst.rangeMax} {activeInst.unit}
                               </div>
                             </div>
 
                             <div>
                               <label className="block text-slate-700 font-bold mb-1 text-[11px] flex items-center justify-between">
                                 <span>Faixa Calibração Mínima</span>
-                                <span className="text-slate-400 font-normal">({activeInst.unit})</span>
+                                <span className="text-slate-400 font-normal">
+                                  (
+                                  {selectedInstrumentType === "manovacuometro"
+                                    ? benchUnitNegative || activeInst.unitNegative || "mmHg"
+                                    : activeInst.unit}
+                                  )
+                                </span>
                               </label>
                               <input
                                 type="number"
                                 step="any"
-                                disabled={!isUserAdmin}
+                                disabled={!isUserAdmin && selectedInstrumentType !== "manovacuometro"}
                                 value={benchCalibrationRangeMin}
-                                onChange={(e) => setBenchCalibrationRangeMin(e.target.value)}
+                                onChange={(e) =>
+                                  selectedInstrumentType === "manovacuometro"
+                                    ? handleManovacuometroNegativeScaleChange(
+                                        benchUnitNegative || activeInst.unitNegative || "mmHg",
+                                        e.target.value,
+                                      )
+                                    : setBenchCalibrationRangeMin(e.target.value)
+                                }
                                 className={`w-full border rounded px-2.5 py-1.5 font-mono font-bold text-xs ${
-                                  isUserAdmin
+                                  isUserAdmin || selectedInstrumentType === "manovacuometro"
                                     ? "bg-white border-slate-300 text-slate-900 focus:ring-1 focus:ring-royal-blue focus:border-royal-blue"
                                     : "bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed"
                                 }`}
@@ -1430,7 +1511,7 @@
                                       {activeInst.unit}
                                       {selectedInstrumentType === "manovacuometro" && (
                                         <span className="block text-[9px] text-amber-700 font-bold">
-                                          (Neg: {activeInst?.unitNegative || "mmHg"})
+                                          (Neg: {benchUnitNegative || activeInst?.unitNegative || "mmHg"})
                                         </span>
                                       )}
                                     </th>
@@ -1553,12 +1634,17 @@
                                       );
                                       let pointMpe = benchMpe || 1.0;
                                       if (selectedInstrumentType === "manovacuometro" && p.nominal < 0) {
-                                        const min = activeInst?.rangeMin || 0;
-                                        if (min <= -700) {
-                                          pointMpe = (benchMpe || 1.0) * 760;
-                                        } else if (min <= -25) {
-                                          pointMpe = (benchMpe || 1.0) * 29.92;
-                                        }
+                                        const effMin =
+                                          benchCalibrationRangeMin !== "" &&
+                                          !isNaN(Number(benchCalibrationRangeMin))
+                                            ? Number(benchCalibrationRangeMin)
+                                            : Number(activeInst?.rangeMin) || 0;
+                                        const vacDiv = getManovacuometroVacuumDivisor(
+                                          benchUnitNegative || activeInst?.unitNegative,
+                                          activeInst?.unit,
+                                          effMin,
+                                        );
+                                        pointMpe = (benchMpe || 1.0) * (vacDiv > 0 ? vacDiv : 1);
                                       }
                                       pass = Math.abs(err) <= pointMpe;
                                     }
@@ -1600,7 +1686,7 @@
                                         <td className="p-2 text-center border-r border-slate-200 font-bold bg-slate-50">
                                           {p.nominal}
                                           {selectedInstrumentType === "manovacuometro" && p.nominal < 0 && (
-                                            <span className="block text-[10px] text-amber-700 font-semibold">{activeInst?.unitNegative || "mmHg"}</span>
+                                            <span className="block text-[10px] text-amber-700 font-semibold">{benchUnitNegative || activeInst?.unitNegative || "mmHg"}</span>
                                           )}
                                         </td>
                                         <td className="p-2 border-r border-slate-200">
@@ -3550,9 +3636,43 @@
                     let maxHysteresis = 0;
                     let maxRepeatability = 0;
                     let maxAbsError = 0;
-                    let span =
-                      Math.abs((inst.rangeMax || 0) - (inst.rangeMin || 0)) ||
-                      1;
+                    const isCertManovacuometro =
+                      certificateInstrumentType === "manovacuometro" ||
+                      inst.typeSpec === "manovacuometro" ||
+                      (inst.description || "").toLowerCase().includes("manovacu");
+                    const certRangeMin =
+                      report?.calibrationRangeMin !== undefined &&
+                      report?.calibrationRangeMin !== null &&
+                      !isNaN(Number(report.calibrationRangeMin))
+                        ? Number(report.calibrationRangeMin)
+                        : Number(inst.rangeMin) || 0;
+                    const certRangeMax =
+                      report?.calibrationRangeMax !== undefined &&
+                      report?.calibrationRangeMax !== null &&
+                      !isNaN(Number(report.calibrationRangeMax))
+                        ? Number(report.calibrationRangeMax)
+                        : Number(inst.rangeMax) || 0;
+                    const certUnitNegative = resolveManovacuometroUnitNegative(
+                      report?.unitNegative ||
+                        inst.unitNegative ||
+                        (inst as any).registrationSnapshot?.data?.unitNegative,
+                      inst.unit,
+                      certRangeMin,
+                    );
+                    const certVacuumDivisor = isCertManovacuometro
+                      ? getManovacuometroVacuumDivisor(
+                          certUnitNegative,
+                          inst.unit,
+                          certRangeMin,
+                        )
+                      : 1;
+                    let span = getManovacuometroEffectiveSpan(
+                      certRangeMin,
+                      certRangeMax,
+                      certUnitNegative,
+                      inst.unit,
+                      isCertManovacuometro,
+                    );
                     const mpeVal =
                       report?.mpe !== undefined && report?.mpe !== null
                         ? Number(report.mpe)
@@ -3615,11 +3735,11 @@
                       const avg = count > 0 ? sum / count : 0;
                       let absErr = count > 0 ? Math.abs(p.nominal - avg) : 0;
                       let normalizedAbsErr = absErr;
-                      if (inst.typeSpec === "manovacuometro" && p.nominal < 0) {
-                        const minVal = inst.rangeMin || 0;
-                        if (minVal <= -700) normalizedAbsErr = absErr / 760;
-                        else if (minVal <= -25)
-                          normalizedAbsErr = absErr / 29.92;
+                      if (isCertManovacuometro && p.nominal < 0) {
+                        normalizedAbsErr =
+                          certVacuumDivisor > 0
+                            ? absErr / certVacuumDivisor
+                            : absErr;
                       }
 
                       if (count > 0 && normalizedAbsErr > maxAbsError) {
@@ -3632,14 +3752,11 @@
                       if (a1 !== null && d1 !== null) {
                         let hyst1 = Math.abs(d1 - a1);
                         let normalizedHyst1 = hyst1;
-                        if (
-                          inst.typeSpec === "manovacuometro" &&
-                          p.nominal < 0
-                        ) {
-                          const minVal = inst.rangeMin || 0;
-                          if (minVal <= -700) normalizedHyst1 = hyst1 / 760;
-                          else if (minVal <= -25)
-                            normalizedHyst1 = hyst1 / 29.92;
+                        if (isCertManovacuometro && p.nominal < 0) {
+                          normalizedHyst1 =
+                            certVacuumDivisor > 0
+                              ? hyst1 / certVacuumDivisor
+                              : hyst1;
                         }
                         if (normalizedHyst1 > maxHysteresis)
                           maxHysteresis = normalizedHyst1;
@@ -3648,14 +3765,11 @@
                       if (a2 !== null && d2 !== null) {
                         let hyst2 = Math.abs(d2 - a2);
                         let normalizedHyst2 = hyst2;
-                        if (
-                          inst.typeSpec === "manovacuometro" &&
-                          p.nominal < 0
-                        ) {
-                          const minVal = inst.rangeMin || 0;
-                          if (minVal <= -700) normalizedHyst2 = hyst2 / 760;
-                          else if (minVal <= -25)
-                            normalizedHyst2 = hyst2 / 29.92;
+                        if (isCertManovacuometro && p.nominal < 0) {
+                          normalizedHyst2 =
+                            certVacuumDivisor > 0
+                              ? hyst2 / certVacuumDivisor
+                              : hyst2;
                         }
                         if (normalizedHyst2 > maxHysteresis)
                           maxHysteresis = normalizedHyst2;
@@ -3664,14 +3778,11 @@
                       if (a3 !== null && d3 !== null) {
                         let hyst3 = Math.abs(d3 - a3);
                         let normalizedHyst3 = hyst3;
-                        if (
-                          inst.typeSpec === "manovacuometro" &&
-                          p.nominal < 0
-                        ) {
-                          const minVal = inst.rangeMin || 0;
-                          if (minVal <= -700) normalizedHyst3 = hyst3 / 760;
-                          else if (minVal <= -25)
-                            normalizedHyst3 = hyst3 / 29.92;
+                        if (isCertManovacuometro && p.nominal < 0) {
+                          normalizedHyst3 =
+                            certVacuumDivisor > 0
+                              ? hyst3 / certVacuumDivisor
+                              : hyst3;
                         }
                         if (normalizedHyst3 > maxHysteresis)
                           maxHysteresis = normalizedHyst3;
@@ -3686,14 +3797,11 @@
                         let repAsc =
                           Math.max(...ascVals) - Math.min(...ascVals);
                         let normalizedRepAsc = repAsc;
-                        if (
-                          inst.typeSpec === "manovacuometro" &&
-                          p.nominal < 0
-                        ) {
-                          const minVal = inst.rangeMin || 0;
-                          if (minVal <= -700) normalizedRepAsc = repAsc / 760;
-                          else if (minVal <= -25)
-                            normalizedRepAsc = repAsc / 29.92;
+                        if (isCertManovacuometro && p.nominal < 0) {
+                          normalizedRepAsc =
+                            certVacuumDivisor > 0
+                              ? repAsc / certVacuumDivisor
+                              : repAsc;
                         }
                         if (normalizedRepAsc > maxRepeatability)
                           maxRepeatability = normalizedRepAsc;
@@ -3705,14 +3813,11 @@
                         let repDesc =
                           Math.max(...descVals) - Math.min(...descVals);
                         let normalizedRepDesc = repDesc;
-                        if (
-                          inst.typeSpec === "manovacuometro" &&
-                          p.nominal < 0
-                        ) {
-                          const minVal = inst.rangeMin || 0;
-                          if (minVal <= -700) normalizedRepDesc = repDesc / 760;
-                          else if (minVal <= -25)
-                            normalizedRepDesc = repDesc / 29.92;
+                        if (isCertManovacuometro && p.nominal < 0) {
+                          normalizedRepDesc =
+                            certVacuumDivisor > 0
+                              ? repDesc / certVacuumDivisor
+                              : repDesc;
                         }
                         if (normalizedRepDesc > maxRepeatability)
                           maxRepeatability = normalizedRepDesc;
@@ -3733,15 +3838,13 @@
 
                       let normalizedUA = uA;
                       let normalizedLocalHyst = localHyst;
-                      if (inst.typeSpec === "manovacuometro" && p.nominal < 0) {
-                        const minVal = inst.rangeMin || 0;
-                        if (minVal <= -700) {
-                          normalizedUA = uA / 760;
-                          normalizedLocalHyst = localHyst / 760;
-                        } else if (minVal <= -25) {
-                          normalizedUA = uA / 29.92;
-                          normalizedLocalHyst = localHyst / 29.92;
-                        }
+                      if (isCertManovacuometro && p.nominal < 0) {
+                        normalizedUA =
+                          certVacuumDivisor > 0 ? uA / certVacuumDivisor : uA;
+                        normalizedLocalHyst =
+                          certVacuumDivisor > 0
+                            ? localHyst / certVacuumDivisor
+                            : localHyst;
                       }
 
                       // --- CÁLCULO DA INCERTEZA EXPANDIDA (ABNT NBR ISO/IEC 17025 & GUM / NIT-DICLA-021) ---
@@ -4007,13 +4110,12 @@
                               </p>
                               <p>
                                 <span className="font-bold">Faixa Nominal:</span>{" "}
-                                {inst.rangeMin}{" "}
-                                {inst.typeSpec === "manovacuometro" || (inst.description || "").toLowerCase().includes("manovacu")
-                                  ? (inst.unitNegative || "mmHg")
-                                  : ""}{" "}
-                                a {inst.rangeMax} {inst.unit}
+                                {isCertManovacuometro ? certRangeMin : inst.rangeMin}{" "}
+                                {isCertManovacuometro ? certUnitNegative : ""}{" "}
+                                a {isCertManovacuometro ? certRangeMax : inst.rangeMax} {inst.unit}
                               </p>
-                              {((report?.calibrationRangeMin !== undefined && report?.calibrationRangeMax !== undefined && (report.calibrationRangeMin !== inst.rangeMin || report.calibrationRangeMax !== inst.rangeMax)) ||
+                              {!isCertManovacuometro &&
+                                ((report?.calibrationRangeMin !== undefined && report?.calibrationRangeMax !== undefined && (report.calibrationRangeMin !== inst.rangeMin || report.calibrationRangeMax !== inst.rangeMax)) ||
                                 ((inst as any).calibrationRangeMin !== undefined && (inst as any).calibrationRangeMax !== undefined && ((inst as any).calibrationRangeMin !== inst.rangeMin || (inst as any).calibrationRangeMax !== inst.rangeMax))) && (
                                 <p className="font-bold text-slate-900 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 inline-block">
                                   <span className="font-bold text-amber-900">Faixa Calibrada:</span>{" "}
@@ -4546,8 +4648,8 @@
                                               : "-"}
                                           </td>
                                           <td className="p-1 border border-slate-300">
-                                            {(inst.typeSpec === "manovacuometro" || (inst.description || "").toLowerCase().includes("manovacu")) && p.nominal < 0
-                                              ? (inst.unitNegative || "mmHg")
+                                            {isCertManovacuometro && p.nominal < 0
+                                              ? certUnitNegative
                                               : inst.unit}
                                           </td>
                                         </tr>
@@ -4556,7 +4658,7 @@
                                   </table>
 
                                   <div className="mt-4 font-bold text-[10px] space-y-0.5">
-                                    <p>Índice de Classe (%): {classPct.toFixed(2)}</p>
+                                    <p>Maior Erro (%): {classPct.toFixed(2)}</p>
                                     <p>Repetitividade (%): {repPct.toFixed(3)}</p>
                                     <p>Histerese (%): {hysteresisPct.toFixed(2)}</p>
                                     {hasSubdivision && (

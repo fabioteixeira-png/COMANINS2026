@@ -23,7 +23,7 @@ import {
   QueryDocumentSnapshot
 , runTransaction, writeBatch } from "firebase/firestore";
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Client, Instrument, InstrumentType, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings } from '../types';
+import { Client, Instrument, InstrumentType, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan } from '../types';
 import { generateAuthKey } from '../utils/authKey';
 import { trackFirebaseOp } from './firebaseTelemetry';
 import { readPortalFastCache, writePortalFastCache, DEFAULT_FAST_CACHE_MAX_AGE_MS } from './portalFastCache';
@@ -1688,6 +1688,7 @@ export async function saveCalibrationDoc(data: {
   auditReferenceNumber?: string;
   calibrationRangeMin?: number;
   calibrationRangeMax?: number;
+  unitNegative?: string;
   isCustomCalibrationRange?: boolean;
   calibrationLocation?: string;
   calibrationProcedure?: string;
@@ -1781,16 +1782,24 @@ export async function saveCalibrationDoc(data: {
       const avg = count > 0 ? sum / count : 0;
       const err = Number((p.nominal - avg).toFixed(2));
       const absErr = Math.abs(err);
-      if (absErr > maxError) maxError = absErr;
+      const isManovacuometroType =
+        data.instrumentType === "manovacuometro" ||
+        activeInst.typeSpec === "manovacuometro";
+      const effMinForDiv =
+        data.calibrationRangeMin !== undefined && !isNaN(Number(data.calibrationRangeMin))
+          ? Number(data.calibrationRangeMin)
+          : Number(activeInst.rangeMin) || 0;
+      const effUnitNeg = data.unitNegative || activeInst.unitNegative;
+      const vacuumDivisor =
+        isManovacuometroType && p.nominal < 0
+          ? getManovacuometroVacuumDivisor(effUnitNeg, activeInst.unit, effMinForDiv)
+          : 1;
+      const normalizedAbsErr = vacuumDivisor > 0 ? absErr / vacuumDivisor : absErr;
+      if (normalizedAbsErr > maxError) maxError = normalizedAbsErr;
       
       let pointMpe = (data.mpe !== undefined ? data.mpe : (activeInst.mpe || 1.0));
-      if (activeInst.typeSpec === "manovacuometro" && p.nominal < 0) {
-        const min = Number(activeInst.rangeMin) || 0;
-        if (min <= -700) {
-          pointMpe = pointMpe * 760;
-        } else if (min <= -25) {
-          pointMpe = pointMpe * 29.92;
-        }
+      if (isManovacuometroType && p.nominal < 0) {
+        pointMpe = pointMpe * vacuumDivisor;
       }
       const pass = absErr <= pointMpe;
       return { ...p, pass };
@@ -1925,7 +1934,21 @@ export async function saveCalibrationDoc(data: {
     return { ...sp, errSet, deadband, pass };
   });
 
-  const span = activeInst.rangeMax - activeInst.rangeMin;
+  const effMinForSpan =
+    data.calibrationRangeMin !== undefined && !isNaN(Number(data.calibrationRangeMin))
+      ? Number(data.calibrationRangeMin)
+      : Number(activeInst.rangeMin) || 0;
+  const effMaxForSpan =
+    data.calibrationRangeMax !== undefined && !isNaN(Number(data.calibrationRangeMax))
+      ? Number(data.calibrationRangeMax)
+      : Number(activeInst.rangeMax) || 0;
+  const span = getManovacuometroEffectiveSpan(
+    effMinForSpan,
+    effMaxForSpan,
+    data.unitNegative || activeInst.unitNegative,
+    activeInst.unit,
+    data.instrumentType === 'manovacuometro' || activeInst.typeSpec === 'manovacuometro',
+  );
   const maxRelativeError =
     data.instrumentType === 'transmissor'
       ? Number(maxError.toFixed(4))
@@ -2119,6 +2142,7 @@ export async function saveCalibrationDoc(data: {
     calibrationRange: data.calibrationRangeMin !== undefined && data.calibrationRangeMax !== undefined && !isNaN(Number(data.calibrationRangeMin)) && !isNaN(Number(data.calibrationRangeMax))
       ? `${Number(data.calibrationRangeMin)} a ${Number(data.calibrationRangeMax)} ${activeInst.unit}`
       : undefined,
+    unitNegative: data.unitNegative ? String(data.unitNegative).trim() : activeInst.unitNegative,
     isCustomCalibrationRange: data.isCustomCalibrationRange === true ? true : undefined,
     calibrationLocation: data.calibrationLocation || 'Instalação Permanente do Laboratório Comanins',
     calibrationProcedure: data.calibrationProcedure || undefined,
@@ -2152,6 +2176,7 @@ export async function saveCalibrationDoc(data: {
     ...(data.temperature !== undefined ? { temperature: data.temperature } : {}),
     ...(data.humidity !== undefined ? { humidity: data.humidity } : {}),
     ...(report.subdivision !== undefined ? { subdivision: report.subdivision } : {}),
+    ...(report.unitNegative ? { unitNegative: report.unitNegative } : {}),
     ...(report.calibrationRangeMin !== undefined ? { calibrationRangeMin: report.calibrationRangeMin } : {}),
     ...(report.calibrationRangeMax !== undefined ? { calibrationRangeMax: report.calibrationRangeMax } : {}),
     ...(report.calibrationRange !== undefined ? { calibrationRange: report.calibrationRange } : {}),
@@ -2182,6 +2207,7 @@ export async function saveCalibrationDoc(data: {
     mpe: data.mpe,
     temperature: data.temperature,
     humidity: data.humidity,
+    ...(!administrativeReplacement && report.unitNegative ? { unitNegative: report.unitNegative } : {}),
     calibrationRangeMin: report.calibrationRangeMin,
     calibrationRangeMax: report.calibrationRangeMax,
     calibrationRange: report.calibrationRange,
@@ -2532,7 +2558,7 @@ export async function syncIntakeSequenceConfig(callback: (config: IntakeSequence
 
 export const DEFAULT_DROPDOWN_OPTIONS: DropdownOptions = {
   descricao: ["Manômetro", "Manômetro Digital", "Manovacuômetro", "Termômetro", "Termômetro Digital", "Vacuômetro", "Válvula de Controle", "Válvula de Segurança (PSV)", "Pressostato", "Termostato", "Chave de Nível", "Transmissor de Pressão", "Registrador Gráfico"],
-  unidade: ["Kgf/cm²", "bar", "psi", "mmHg", "inHg", "mbar", "°C", "kPa", "MPa", "mmH2O"],
+  unidade: ["Kgf/cm²", "bar", "psi", "mmHg", "cmHg", "inHg", "polHg", "mbar", "°C", "kPa", "MPa", "mmH2O"],
   material: ["Inox", "Latão", "Aço Carbono", "Monel", "Plástico"],
   conexao: ["1/4 NPT", "1/2 NPT", "1/4 BSP", "1/2 BSP", "Flangeado"],
   diametro: ["63mm", "100mm", "114mm", "150mm", "Outro"],
