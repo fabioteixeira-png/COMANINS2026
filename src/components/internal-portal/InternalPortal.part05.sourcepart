@@ -2496,7 +2496,7 @@
             </div>
             <form onSubmit={handleSaveAdminInstrumentCorrection} className="p-6 space-y-6 max-h-[82vh] overflow-y-auto">
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
-                <strong>Proteção ativa:</strong> esta tela não modifica os pontos lidos, MPE, classe, padrões, técnico, data, status ou número do certificado. A <strong>Faixa (Negativa / Positiva)</strong>, a <strong>Unidade Positiva</strong>, a <strong>Unidade da Faixa Negativa (Escala Vácuo)</strong> e a <strong>Subdivisão (Menor Divisão de Escala)</strong> podem ser acrescentadas ou corrigidas pelo Administrador e ficam registradas na auditoria com motivo, usuário e data/hora.
+                <strong>Proteção ativa:</strong> esta tela não modifica os pontos lidos, MPE, classe, padrões, técnico, data, status ou número do certificado. A <strong>1ª Escala (Faixa Negativa / Positiva e Unidades)</strong>, a <strong>2ª Escala / 2º Range do Manômetro</strong> e a <strong>Subdivisão (Menor Divisão de Escala)</strong> podem ser acrescentadas ou corrigidas pelo Administrador e ficam registradas na auditoria com motivo, usuário e data/hora.
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -2509,7 +2509,7 @@
                   ["material", "Material"],
                   ["conexao", "Conexão"],
                   ["diametro", "Diâmetro"],
-                  ["unit", "Unidade (Faixa Positiva)"],
+                  ["unit", "Unidade (1ª Escala / Faixa Positiva)"],
                 ].map(([field, label]) => (
                   <div key={field}>
                     <label className="block text-xs font-bold text-slate-700 mb-1">{label}</label>
@@ -2523,7 +2523,7 @@
                 ))}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Faixa Mínima (Escala Negativa / Inicial)
+                    Faixa Mínima (1ª Escala / Escala Negativa)
                   </label>
                   <input
                     type="number"
@@ -2541,7 +2541,7 @@
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Faixa Máxima (Escala Positiva / Final)
+                    Faixa Máxima (1ª Escala / Faixa Positiva)
                   </label>
                   <input
                     type="number"
@@ -2572,6 +2572,69 @@
                     className="w-full border border-amber-400 bg-amber-50/60 rounded-xl px-3 py-2 text-sm font-bold text-slate-900"
                   >
                     <option value="">Mesma unidade da faixa positiva</option>
+                    {Array.from(
+                      new Set([
+                        ...MANOVACUOMETRO_NEGATIVE_UNIT_OPTIONS,
+                        ...(dropdownOptions.unidade || []),
+                      ]),
+                    ).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-indigo-900 mb-1">
+                    2ª Faixa Mínima (2ª Escala - Inicial)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    placeholder="Ex: 0, -30, -14.5 (Opcional)"
+                    value={adminCorrectionForm.rangeMin2 ?? ""}
+                    onChange={(e) =>
+                      setAdminCorrectionForm((prev: any) => ({
+                        ...prev,
+                        rangeMin2: e.target.value,
+                      }))
+                    }
+                    className="w-full border border-indigo-300 bg-indigo-50/40 rounded-xl px-3 py-2 text-sm font-mono text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-indigo-900 mb-1">
+                    2ª Faixa Máxima (2ª Escala - Final)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    placeholder="Ex: 150, 300, 1000 (Opcional)"
+                    value={adminCorrectionForm.rangeMax2 ?? ""}
+                    onChange={(e) =>
+                      setAdminCorrectionForm((prev: any) => ({
+                        ...prev,
+                        rangeMax2: e.target.value,
+                      }))
+                    }
+                    className="w-full border border-indigo-300 bg-indigo-50/40 rounded-xl px-3 py-2 text-sm font-mono text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-indigo-900 mb-1">
+                    2ª Unidade (Unidade da 2ª Escala)
+                  </label>
+                  <select
+                    value={adminCorrectionForm.unit2 || ""}
+                    onChange={(e) =>
+                      setAdminCorrectionForm((prev: any) => ({
+                        ...prev,
+                        unit2: e.target.value,
+                      }))
+                    }
+                    className="w-full border border-indigo-300 bg-indigo-50/40 rounded-xl px-3 py-2 text-sm font-bold text-slate-900"
+                  >
+                    <option value="">Sem 2ª escala / Selecione...</option>
                     {Array.from(
                       new Set([
                         ...MANOVACUOMETRO_NEGATIVE_UNIT_OPTIONS,

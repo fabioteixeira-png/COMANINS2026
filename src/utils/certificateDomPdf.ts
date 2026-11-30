@@ -364,7 +364,11 @@ const measureResultsPageBreak = (
 
   const table = Array.from(root.querySelectorAll("table")).find((candidate) => {
     const nextText = candidate.nextElementSibling?.textContent || "";
-    return nextText.includes("Maior Erro") || nextText.includes("Índice de Classe");
+    return (
+      nextText.includes("Erro (") ||
+      nextText.includes("Maior Erro") ||
+      nextText.includes("Índice de Classe")
+    );
   });
   const continuation = table?.nextElementSibling;
   if (!table || !(continuation instanceof HTMLElement)) return undefined;

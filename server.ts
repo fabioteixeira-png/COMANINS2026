@@ -4110,6 +4110,9 @@ const ADMIN_INSTRUMENT_CORRECTION_FIELDS = new Set([
   'unitNegative',
   'rangeMin',
   'rangeMax',
+  'rangeMin2',
+  'rangeMax2',
+  'unit2',
   'subdivision',
   'observacoes',
   'photoRegistration',
@@ -4127,10 +4130,13 @@ const ADMIN_INSTRUMENT_CORRECTION_LABELS: Record<string, string> = {
   material: 'Material',
   conexao: 'Conexão',
   diametro: 'Diâmetro',
-  unit: 'Unidade (Faixa Positiva)',
+  unit: 'Unidade (1ª Escala / Faixa Positiva)',
   unitNegative: 'Unidade da Faixa Negativa (Escala Vácuo)',
-  rangeMin: 'Faixa Mínima (Escala Negativa / Inicial)',
-  rangeMax: 'Faixa Máxima (Escala Positiva / Final)',
+  rangeMin: 'Faixa Mínima (1ª Escala / Escala Negativa)',
+  rangeMax: 'Faixa Máxima (1ª Escala / Faixa Positiva)',
+  rangeMin2: '2ª Faixa Mínima (2ª Escala - Inicial)',
+  rangeMax2: '2ª Faixa Máxima (2ª Escala - Final)',
+  unit2: '2ª Unidade (Unidade da 2ª Escala)',
   subdivision: 'Subdivisão (Menor Divisão de Escala)',
   observacoes: 'Observações cadastrais',
   photoRegistration: 'Foto de cadastro',
@@ -4221,6 +4227,22 @@ app.post(
           normalizedChanges[key] = parsedRangeVal;
           continue;
         }
+        if (key === 'rangeMin2' || key === 'rangeMax2') {
+          const rawRangeVal2 = value == null ? '' : String(value).trim();
+          if (rawRangeVal2 === '') {
+            normalizedChanges[key] = null;
+          } else {
+            const parsedRangeVal2 = Number(rawRangeVal2.replace(',', '.'));
+            if (!Number.isFinite(parsedRangeVal2)) {
+              return res.status(400).json({
+                error: 'INVALID_RANGE_VALUE',
+                message: `Informe um valor numérico válido para ${ADMIN_INSTRUMENT_CORRECTION_LABELS[key] || key}.`,
+              });
+            }
+            normalizedChanges[key] = parsedRangeVal2;
+          }
+          continue;
+        }
         let nextValue = value == null ? '' : String(value);
         if (key === 'tag' || key === 'model' || key === 'serialNumber') nextValue = nextValue.trim().toUpperCase();
         else nextValue = nextValue.trim();
@@ -4277,7 +4299,16 @@ app.post(
         }
 
         let registrationSnapshotModified = false;
-        const snapshotSyncKeys = ['subdivision', 'unit', 'unitNegative', 'rangeMin', 'rangeMax'] as const;
+        const snapshotSyncKeys = [
+          'subdivision',
+          'unit',
+          'unitNegative',
+          'rangeMin',
+          'rangeMax',
+          'rangeMin2',
+          'rangeMax2',
+          'unit2',
+        ] as const;
         const hasSnapshotSyncField = snapshotSyncKeys.some((k) =>
           Object.prototype.hasOwnProperty.call(effectiveChanges, k),
         );

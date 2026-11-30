@@ -1680,7 +1680,7 @@ export default function ClientPortal({
                             </table>
 
                             <div className="mt-4 font-bold text-[10px] space-y-0.5">
-                              <p>Maior Erro (%): {classPct.toFixed(2)}</p>
+                              <p>Erro (% sobre fim da escala): {classPct.toFixed(2)}</p>
                               <p>Repetitividade (%): {repPct.toFixed(3)}</p>
                               <p>Histerese (%): {hysteresisPct.toFixed(2)}</p>
                               {hasSubdivision && (

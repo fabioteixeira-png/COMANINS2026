@@ -1918,6 +1918,25 @@ export default function InternalPortal({
         instrument.rangeMax !== undefined && instrument.rangeMax !== null
           ? String(instrument.rangeMax)
           : "",
+      rangeMin2:
+        instrument.rangeMin2 !== undefined && instrument.rangeMin2 !== null
+          ? String(instrument.rangeMin2)
+          : instrument.registrationSnapshot?.data?.rangeMin2 !== undefined &&
+              instrument.registrationSnapshot?.data?.rangeMin2 !== null
+            ? String(instrument.registrationSnapshot.data.rangeMin2)
+            : "",
+      rangeMax2:
+        instrument.rangeMax2 !== undefined && instrument.rangeMax2 !== null
+          ? String(instrument.rangeMax2)
+          : instrument.registrationSnapshot?.data?.rangeMax2 !== undefined &&
+              instrument.registrationSnapshot?.data?.rangeMax2 !== null
+            ? String(instrument.registrationSnapshot.data.rangeMax2)
+            : "",
+      unit2:
+        instrument.unit2 ||
+        (instrument.registrationSnapshot?.data?.unit2
+          ? String(instrument.registrationSnapshot.data.unit2)
+          : ""),
       subdivision:
         instrument.subdivision !== undefined && instrument.subdivision !== null
           ? String(instrument.subdivision)
@@ -2055,6 +2074,22 @@ export default function InternalPortal({
         return;
       }
     }
+    const rawRangeMin2 = String(adminCorrectionForm.rangeMin2 ?? "").trim();
+    if (rawRangeMin2 !== "") {
+      const parsedMin2 = Number(rawRangeMin2.replace(",", "."));
+      if (!Number.isFinite(parsedMin2)) {
+        setAdminCorrectionError("Informe um valor numérico válido para a 2ª Faixa Mínima (2ª Escala - Inicial).");
+        return;
+      }
+    }
+    const rawRangeMax2 = String(adminCorrectionForm.rangeMax2 ?? "").trim();
+    if (rawRangeMax2 !== "") {
+      const parsedMax2 = Number(rawRangeMax2.replace(",", "."));
+      if (!Number.isFinite(parsedMax2)) {
+        setAdminCorrectionError("Informe um valor numérico válido para a 2ª Faixa Máxima (2ª Escala - Final).");
+        return;
+      }
+    }
     setAdminCorrectionSaving(true);
     setAdminCorrectionError("");
     try {
@@ -2069,6 +2104,9 @@ export default function InternalPortal({
         diametro: String(adminCorrectionForm.diametro || ""),
         unit: String(adminCorrectionForm.unit || ""),
         unitNegative: String(adminCorrectionForm.unitNegative || ""),
+        rangeMin2: rawRangeMin2 !== "" ? Number(rawRangeMin2.replace(",", ".")) : "",
+        rangeMax2: rawRangeMax2 !== "" ? Number(rawRangeMax2.replace(",", ".")) : "",
+        unit2: String(adminCorrectionForm.unit2 || ""),
         subdivision: rawSubdiv,
         observacoes: String(adminCorrectionForm.observacoes || ""),
         photoRegistration: String(adminCorrectionForm.photoRegistration || ""),
