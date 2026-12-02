@@ -118,7 +118,22 @@ export interface Instrument {
   hasCustomCalibrationRange?: boolean;
   calibrationLocation?: string;
   calibrationProcedure?: string;
+  environmentalConditionStatus?: EnvironmentalConditionStatus;
+  environmentalConditionJustification?: string;
+  environmentalConditionReviewedBy?: string;
+  environmentalConditionReviewedAt?: string;
+  registrationEvidenceType?: RegistrationEvidenceType;
+  registrationEvidenceSource?: string;
+  complementaryFieldPhoto?: string;
+  complementaryFieldPhotoPath?: string;
 }
+
+export type EnvironmentalConditionStatus =
+  | 'measured'
+  | 'not_required'
+  | 'pending_review';
+
+export type RegistrationEvidenceType = 'photo' | 'field_sheet';
 
 export interface RncReport {
   id: string;
@@ -137,6 +152,12 @@ export interface RncReport {
   calibrationReportId?: string;
   certNumber?: string;
   pointsRecorded?: any[];
+  calibrationLocation?: string;
+  calibrationProcedure?: string;
+  temperature?: number;
+  humidity?: number;
+  environmentalConditionStatus?: EnvironmentalConditionStatus;
+  environmentalConditionJustification?: string;
   isDeleted?: boolean;
   deletedAt?: string;
   deletedBy?: string;
@@ -523,6 +544,12 @@ export interface CalibrationReport {
   hasCustomCalibrationRange?: boolean;
   calibrationLocation?: string;
   calibrationProcedure?: string;
+  environmentalConditionStatus?: EnvironmentalConditionStatus;
+  environmentalConditionJustification?: string;
+  environmentalConditionReviewedBy?: string;
+  environmentalConditionReviewedAt?: string;
+  registrationEvidenceType?: RegistrationEvidenceType;
+  registrationEvidenceSource?: string;
 }
 
 export const MANOVACUOMETRO_NEGATIVE_UNIT_OPTIONS = [
@@ -662,6 +689,551 @@ export const CALIBRATION_LOCATION_OPTIONS = [
   CALIBRATION_LOCATION_LABORATORY,
   CALIBRATION_LOCATION_FIELD,
 ] as const;
+
+export function isFieldCalibrationModality(location?: string | null): boolean {
+  return String(location || '').trim() === CALIBRATION_LOCATION_FIELD;
+}
+
+export function parseOptionalFiniteNumber(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'string') {
+    const trimmed = value.trim().replace(',', '.');
+    if (!trimmed) return undefined;
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Determina o local de calibração efetivo priorizando a ficha de calibração finalizada (report),
+ * utilizando o relatório de RNC ou o cadastro do instrumento apenas como fallback tecnicamente seguro.
+ * Registros históricos sem modalidade identificada preservam o comportamento de laboratório permanente.
+ */
+export function resolveEffectiveCalibrationLocation(options: {
+  report?: Partial<CalibrationReport> | null;
+  instrument?: Partial<Instrument> | null;
+  rnc?: Partial<RncReport> | null;
+  explicitLocation?: string | null;
+}): string {
+  const explicit = String(options.explicitLocation || '').trim();
+  if (explicit === CALIBRATION_LOCATION_FIELD || explicit === CALIBRATION_LOCATION_LABORATORY) {
+    return explicit;
+  }
+
+  const reportLoc = String(options.report?.calibrationLocation || '').trim();
+  if (reportLoc === CALIBRATION_LOCATION_FIELD || reportLoc === CALIBRATION_LOCATION_LABORATORY) {
+    return reportLoc;
+  }
+
+  // Se existe uma ficha de calibração finalizada (com ID), mas ela não possui calibrationLocation gravado,
+  // trata-se de registro legado anterior à diferenciação ou emitido em laboratório: preservar regra de laboratório
+  // a menos que o próprio instrumento tenha sido salvo na mesma sessão com calibrationLocation === CALIBRATION_LOCATION_FIELD
+  // e environmentalConditionStatus registrado no relatório.
+  if (options.report && options.report.id) {
+    if (
+      options.report.environmentalConditionStatus &&
+      String(options.instrument?.calibrationLocation || '').trim() === CALIBRATION_LOCATION_FIELD
+    ) {
+      return CALIBRATION_LOCATION_FIELD;
+    }
+    return CALIBRATION_LOCATION_LABORATORY;
+  }
+
+  const rncLoc = String(options.rnc?.calibrationLocation || '').trim();
+  if (rncLoc === CALIBRATION_LOCATION_FIELD || rncLoc === CALIBRATION_LOCATION_LABORATORY) {
+    return rncLoc;
+  }
+
+  const instLoc = String(options.instrument?.calibrationLocation || '').trim();
+  if (instLoc === CALIBRATION_LOCATION_FIELD || instLoc === CALIBRATION_LOCATION_LABORATORY) {
+    return instLoc;
+  }
+
+  return CALIBRATION_LOCATION_LABORATORY;
+}
+
+export interface CalibrationModalityRequirements {
+  calibrationLocation: string;
+  isFieldCalibration: boolean;
+  isLaboratoryCalibration: boolean;
+  requiresRegistrationEvidence: boolean;
+  requiresPostLabPhoto: boolean;
+  requiresPostLabPhotoAI: boolean;
+  requiresStrictLabEnvironment: boolean;
+}
+
+export function getCalibrationModalityRequirements(options: {
+  report?: Partial<CalibrationReport> | null;
+  instrument?: Partial<Instrument> | null;
+  rnc?: Partial<RncReport> | null;
+  explicitLocation?: string | null;
+}): CalibrationModalityRequirements {
+  const calibrationLocation = resolveEffectiveCalibrationLocation(options);
+  const isFieldCalibration = calibrationLocation === CALIBRATION_LOCATION_FIELD;
+  return {
+    calibrationLocation,
+    isFieldCalibration,
+    isLaboratoryCalibration: !isFieldCalibration,
+    requiresRegistrationEvidence: true,
+    requiresPostLabPhoto: !isFieldCalibration,
+    requiresPostLabPhotoAI: !isFieldCalibration,
+    requiresStrictLabEnvironment: !isFieldCalibration,
+  };
+}
+
+export interface EnvironmentalComplianceEvaluation {
+  valid: boolean;
+  isFieldCalibration: boolean;
+  effectiveStatus: EnvironmentalConditionStatus;
+  temperature?: number;
+  humidity?: number;
+  errorMessage?: string;
+}
+
+export function evaluateEnvironmentalCompliance(options: {
+  calibrationLocation?: string | null;
+  temperature?: unknown;
+  humidity?: unknown;
+  environmentalConditionStatus?: EnvironmentalConditionStatus | null;
+  environmentalConditionJustification?: string | null;
+  allowHistoricalLabFallback?: boolean;
+}): EnvironmentalComplianceEvaluation {
+  const isFieldCalibration = isFieldCalibrationModality(options.calibrationLocation);
+  const tempVal = parseOptionalFiniteNumber(options.temperature);
+  const humVal = parseOptionalFiniteNumber(options.humidity);
+
+  const rawTempProvided =
+    options.temperature !== undefined &&
+    options.temperature !== null &&
+    String(options.temperature).trim() !== '';
+  const rawHumProvided =
+    options.humidity !== undefined &&
+    options.humidity !== null &&
+    String(options.humidity).trim() !== '';
+
+  if (rawTempProvided && tempVal === undefined) {
+    return {
+      valid: false,
+      isFieldCalibration,
+      effectiveStatus: 'measured',
+      errorMessage: 'O valor de Temperatura informado não é um número válido.',
+    };
+  }
+
+  if (rawHumProvided && humVal === undefined) {
+    return {
+      valid: false,
+      isFieldCalibration,
+      effectiveStatus: 'measured',
+      errorMessage: 'O valor de Umidade Relativa informado não é um número válido.',
+    };
+  }
+
+  if (humVal !== undefined && (humVal < 0 || humVal > 100)) {
+    return {
+      valid: false,
+      isFieldCalibration,
+      effectiveStatus: 'measured',
+      temperature: tempVal,
+      humidity: humVal,
+      errorMessage: `Umidade Relativa inválida (${humVal}%). O valor deve estar entre 0% e 100%.`,
+    };
+  }
+
+  if (tempVal !== undefined && (tempVal < -100 || tempVal > 200)) {
+    return {
+      valid: false,
+      isFieldCalibration,
+      effectiveStatus: 'measured',
+      temperature: tempVal,
+      humidity: humVal,
+      errorMessage: `Temperatura informada fora de limites físicos plausíveis (${tempVal} ºC).`,
+    };
+  }
+
+  if (!isFieldCalibration) {
+    // Laboratório Permanente: obrigatoriedade estrita de 15 a 25 ºC e 30 a 70%
+    if (tempVal === undefined || humVal === undefined) {
+      if (options.allowHistoricalLabFallback) {
+        return {
+          valid: true,
+          isFieldCalibration: false,
+          effectiveStatus: 'measured',
+          temperature: tempVal,
+          humidity: humVal,
+        };
+      }
+      return {
+        valid: false,
+        isFieldCalibration: false,
+        effectiveStatus: 'measured',
+        temperature: tempVal,
+        humidity: humVal,
+        errorMessage:
+          'Preenchimento Obrigatório: Informe a Temperatura (ºC) e a Umidade Relativa (%) do laboratório antes de salvar.',
+      };
+    }
+
+    if (tempVal < 15 || tempVal > 25) {
+      return {
+        valid: false,
+        isFieldCalibration: false,
+        effectiveStatus: 'measured',
+        temperature: tempVal,
+        humidity: humVal,
+        errorMessage: `Condição Ambiental Fora da Faixa: Temperatura (${tempVal} ºC) deve estar entre 15 ºC e 25 ºC (20 ºC ± 5 ºC).`,
+      };
+    }
+
+    if (humVal < 30 || humVal > 70) {
+      return {
+        valid: false,
+        isFieldCalibration: false,
+        effectiveStatus: 'measured',
+        temperature: tempVal,
+        humidity: humVal,
+        errorMessage: `Condição Ambiental Fora da Faixa: Umidade Relativa (${humVal}%) deve estar entre 30% e 70% (50% ± 20%).`,
+      };
+    }
+
+    return {
+      valid: true,
+      isFieldCalibration: false,
+      effectiveStatus: 'measured',
+      temperature: tempVal,
+      humidity: humVal,
+    };
+  }
+
+  // Calibração em Campo
+  const requestedStatus: EnvironmentalConditionStatus =
+    options.environmentalConditionStatus ||
+    (tempVal !== undefined || humVal !== undefined ? 'measured' : 'not_required');
+  const justification = String(options.environmentalConditionJustification || '').trim();
+
+  if (requestedStatus === 'pending_review') {
+    return {
+      valid: false,
+      isFieldCalibration: true,
+      effectiveStatus: 'pending_review',
+      temperature: tempVal,
+      humidity: humVal,
+      errorMessage:
+        'Condição Ambiental Pendente de Avaliação Técnica: fichas com condição ambiental pendente de análise não podem emitir certificado aprovado até definição ou registro técnico.',
+    };
+  }
+
+  if (requestedStatus === 'not_required') {
+    if (justification.length < 10) {
+      return {
+        valid: false,
+        isFieldCalibration: true,
+        effectiveStatus: 'not_required',
+        temperature: tempVal,
+        humidity: humVal,
+        errorMessage:
+          'Justificativa Técnica Obrigatória: Para dispensar a medição ambiental em campo ("Medição ambiental não requerida"), documente o critério técnico ou procedimento aplicável (mínimo de 10 caracteres).',
+      };
+    }
+    return {
+      valid: true,
+      isFieldCalibration: true,
+      effectiveStatus: 'not_required',
+      temperature: tempVal,
+      humidity: humVal,
+    };
+  }
+
+  // requestedStatus === 'measured'
+  if (tempVal === undefined && humVal === undefined) {
+    return {
+      valid: false,
+      isFieldCalibration: true,
+      effectiveStatus: 'measured',
+      errorMessage:
+        'Condições Ambientais em Campo: Informe os valores medidos de Temperatura e/ou Umidade ou selecione "Medição ambiental não requerida conforme critério técnico documentado" informando a justificativa.',
+    };
+  }
+
+  return {
+    valid: true,
+    isFieldCalibration: true,
+    effectiveStatus: 'measured',
+    temperature: tempVal,
+    humidity: humVal,
+  };
+}
+
+export interface CertificateIssuanceEligibility {
+  canIssueCertificate: boolean;
+  canViewCertificate: boolean;
+  isFieldCalibration: boolean;
+  calibrationLocation: string;
+  hasRequiredRegistrationEvidence: boolean;
+  hasRequiredPostLabPhoto: boolean;
+  hasRequiredValidatedPostLabPhoto: boolean;
+  environmentalRequirementsSatisfied: boolean;
+  metrologicalRequirementsSatisfied: boolean;
+  blockReason: string;
+}
+
+export function evaluateCertificateIssuanceEligibility(options: {
+  instrument?: Partial<Instrument> | null;
+  report?: Partial<CalibrationReport> | null;
+  isRncIssued?: boolean;
+}): CertificateIssuanceEligibility {
+  const inst = options.instrument;
+  const report = options.report;
+  const modality = getCalibrationModalityRequirements({
+    report,
+    instrument: inst,
+  });
+
+  const rawStatus = String(inst?.status || '').trim();
+  const isRncStatus =
+    Boolean(options.isRncIssued) ||
+    rawStatus === 'Não Conforme' ||
+    rawStatus === 'RNC' ||
+    rawStatus === 'RNC Emitida' ||
+    rawStatus === 'Reprovado / RNC' ||
+    rawStatus === 'Sucata / Inutilizado' ||
+    Boolean(inst?.hasRnc) ||
+    Boolean(inst?.rncNumber) ||
+    (report !== undefined && report !== null && report.approved === false);
+
+  const isCalibratedStatus =
+    !isRncStatus &&
+    (rawStatus === 'Calibrado' ||
+      rawStatus === 'Aguardando Emissão de Certificado' ||
+      rawStatus === 'Disponível para Retirada' ||
+      rawStatus === 'Disponível na Prateleira' ||
+      rawStatus === 'Entregue' ||
+      rawStatus === 'Concluído' ||
+      rawStatus === 'Em Devolução' ||
+      Boolean(report && report.approved !== false));
+
+  const hasPoints = Boolean(
+    report &&
+      ((Array.isArray(report.points) && report.points.length > 0) ||
+        (Array.isArray(report.switchPoints) && report.switchPoints.length > 0) ||
+        (Array.isArray(report.transmitterPoints) && report.transmitterPoints.length > 0) ||
+        (Array.isArray(report.safetyValvePoints) && report.safetyValvePoints.length > 0) ||
+        (Array.isArray(report.pressureRegulatorPoints) &&
+          report.pressureRegulatorPoints.length > 0)),
+  );
+
+  const metrologicalRequirementsSatisfied = Boolean(
+    isCalibratedStatus && !isRncStatus && (!report || (report.approved !== false && hasPoints)),
+  );
+
+  const hasRequiredRegistrationEvidence = Boolean(
+    inst?.photoRegistration || inst?.photoRegistrationPath,
+  );
+
+  const hasPhysicalPostLabPhoto = Boolean(inst?.photoCalibrated || inst?.photoCalibratedPath);
+  const aiStatus = inst?.photoCalibratedAiValidation?.overallStatus;
+  const isPostLabPhotoAiApproved =
+    hasPhysicalPostLabPhoto && (!inst?.photoCalibratedAiValidation || aiStatus === 'PASS');
+
+  const hasRequiredPostLabPhoto = modality.requiresPostLabPhoto ? hasPhysicalPostLabPhoto : true;
+  const hasRequiredValidatedPostLabPhoto = modality.requiresPostLabPhotoAI
+    ? isPostLabPhotoAiApproved
+    : true;
+
+  // Avaliação ambiental do relatório
+  const envStatus =
+    report?.environmentalConditionStatus || inst?.environmentalConditionStatus || undefined;
+  const envJust =
+    report?.environmentalConditionJustification ||
+    inst?.environmentalConditionJustification ||
+    undefined;
+  const reportTemp =
+    report?.temperature !== undefined
+      ? report.temperature
+      : !modality.isFieldCalibration
+        ? inst?.temperature
+        : undefined;
+  const reportHum =
+    report?.humidity !== undefined
+      ? report.humidity
+      : !modality.isFieldCalibration
+        ? inst?.humidity
+        : undefined;
+
+  let environmentalRequirementsSatisfied = true;
+  let envError = '';
+
+  if (envStatus === 'pending_review') {
+    environmentalRequirementsSatisfied = false;
+    envError =
+      'Condição ambiental pendente de avaliação técnica. Regularize a ficha antes de emitir o certificado.';
+  } else if (!modality.isFieldCalibration) {
+    const envEval = evaluateEnvironmentalCompliance({
+      calibrationLocation: modality.calibrationLocation,
+      temperature: reportTemp,
+      humidity: reportHum,
+      allowHistoricalLabFallback: Boolean(report?.id && reportTemp === undefined && reportHum === undefined),
+    });
+    if (!envEval.valid) {
+      environmentalRequirementsSatisfied = false;
+      envError = envEval.errorMessage || 'Condições ambientais de laboratório inválidas.';
+    }
+  } else if (envStatus === 'not_required') {
+    if (String(envJust || '').trim().length < 10) {
+      environmentalRequirementsSatisfied = false;
+      envError =
+        'Dispensa ambiental de campo sem justificativa técnica documentada na ficha de calibração.';
+    }
+  }
+
+  let blockReason = '';
+  if (isRncStatus) {
+    blockReason =
+      'Instrumento reprovado (RNC emitida). Certificados de calibração aprovados não podem ser emitidos para itens reprovados.';
+  } else if (!metrologicalRequirementsSatisfied) {
+    blockReason = 'Preencha e salve a ficha de calibração antes de emitir o certificado.';
+  } else if (!hasRequiredRegistrationEvidence) {
+    blockReason = modality.isFieldCalibration
+      ? 'Anexe a Foto Cadastro ou Ficha Documental de Campo antes de emitir o certificado.'
+      : 'Anexe a Foto Cadastro do instrumento antes de emitir o certificado.';
+  } else if (!hasRequiredPostLabPhoto) {
+    blockReason = 'Anexe a Foto Após Laboratório para liberar a emissão do certificado.';
+  } else if (!hasRequiredValidatedPostLabPhoto) {
+    blockReason =
+      aiStatus === 'BLOCK'
+        ? `Foto Após Laboratório reprovada pela auditoria IA: ${inst?.photoCalibratedAiValidation?.summary || 'Corrija a foto para liberar o certificado.'}`
+        : `Foto Após Laboratório pendente de revisão na auditoria IA: ${inst?.photoCalibratedAiValidation?.summary || 'Envie uma foto nítida com faixa e selo visíveis.'}`;
+  } else if (!environmentalRequirementsSatisfied) {
+    blockReason = envError;
+  }
+
+  const canIssueCertificate =
+    metrologicalRequirementsSatisfied &&
+    hasRequiredRegistrationEvidence &&
+    hasRequiredPostLabPhoto &&
+    hasRequiredValidatedPostLabPhoto &&
+    environmentalRequirementsSatisfied;
+
+  return {
+    canIssueCertificate,
+    canViewCertificate: canIssueCertificate,
+    isFieldCalibration: modality.isFieldCalibration,
+    calibrationLocation: modality.calibrationLocation,
+    hasRequiredRegistrationEvidence,
+    hasRequiredPostLabPhoto,
+    hasRequiredValidatedPostLabPhoto,
+    environmentalRequirementsSatisfied,
+    metrologicalRequirementsSatisfied,
+    blockReason,
+  };
+}
+
+export interface FormattedCertificateEnvironmentalConditions {
+  isFieldCalibration: boolean;
+  calibrationLocation: string;
+  temperatureMain: string;
+  temperatureSub?: string;
+  humidityMain: string;
+  humiditySub?: string;
+  environmentalNote?: string;
+}
+
+/**
+ * Formata as condições ambientais exibidas no Certificado de Calibração (Portal Interno e Portal do Cliente)
+ * sem jamais fabricar valores fictícios (20ºC / 50%) para calibrações em campo ou fichas sem medição real.
+ */
+export function formatCertificateEnvironmentalConditions(options: {
+  report?: Partial<CalibrationReport> | null;
+  instrument?: Partial<Instrument> | null;
+}): FormattedCertificateEnvironmentalConditions {
+  const { report, instrument } = options;
+  const modality = getCalibrationModalityRequirements({ report, instrument });
+  const isField = modality.isFieldCalibration;
+
+  const reportTemp = parseOptionalFiniteNumber(report?.temperature);
+  const reportHum = parseOptionalFiniteNumber(report?.humidity);
+
+  if (isField) {
+    const status = report?.environmentalConditionStatus;
+    const justification = String(report?.environmentalConditionJustification || '').trim();
+
+    const tempStr =
+      reportTemp !== undefined
+        ? `${String(reportTemp).replace('.', ',')} ºC`
+        : status === 'not_required'
+          ? 'Não aplicável (Campo)'
+          : 'Não registrada em campo';
+
+    const humStr =
+      reportHum !== undefined
+        ? `${String(reportHum).replace('.', ',')}%`
+        : status === 'not_required'
+          ? 'Não aplicável (Campo)'
+          : 'Não registrada em campo';
+
+    const subText =
+      status === 'not_required'
+        ? justification
+          ? `Dispensado: ${justification}`
+          : 'Dispensado conforme procedimento de campo'
+        : reportTemp !== undefined || reportHum !== undefined
+          ? 'Medição registrada em campo'
+          : undefined;
+
+    return {
+      isFieldCalibration: true,
+      calibrationLocation: modality.calibrationLocation,
+      temperatureMain: tempStr,
+      temperatureSub: reportTemp !== undefined ? 'Medida no local' : subText,
+      humidityMain: humStr,
+      humiditySub: reportHum !== undefined ? 'Medida no local' : subText,
+      environmentalNote:
+        status === 'not_required' && justification
+          ? `Condição ambiental em campo: medição não requerida (${justification}).`
+          : undefined,
+    };
+  }
+
+  // Laboratório Permanente: utiliza o valor medido no report; fallback ao instrument apenas para registros legados
+  const labTemp =
+    reportTemp !== undefined ? reportTemp : parseOptionalFiniteNumber(instrument?.temperature);
+  const labHum =
+    reportHum !== undefined ? reportHum : parseOptionalFiniteNumber(instrument?.humidity);
+
+  // Para certificados históricos emitidos antes da persistência individual de temperatura/umidade no report,
+  // preserva a exibição histórica do laboratório permanente apenas se o relatório já existia sem os campos.
+  const isLegacyHistoricalLabReport = Boolean(
+    report?.id &&
+      labTemp === undefined &&
+      labHum === undefined &&
+      !report?.environmentalConditionStatus,
+  );
+
+  return {
+    isFieldCalibration: false,
+    calibrationLocation: modality.calibrationLocation,
+    temperatureMain:
+      labTemp !== undefined
+        ? `${String(labTemp).replace('.', ',')} ºC`
+        : isLegacyHistoricalLabReport
+          ? '20 ºC'
+          : 'Não informada',
+    temperatureSub:
+      labTemp !== undefined || isLegacyHistoricalLabReport ? '(Faixa Lab.: ± 5 ºC)' : undefined,
+    humidityMain:
+      labHum !== undefined
+        ? `${String(labHum).replace('.', ',')}%`
+        : isLegacyHistoricalLabReport
+          ? '50%'
+          : 'Não informada',
+    humiditySub:
+      labHum !== undefined || isLegacyHistoricalLabReport ? '(Faixa Lab.: ± 20%)' : undefined,
+  };
+}
 
 export function isComaninsStandardGauge(
   instrument?: Partial<Instrument> | null,

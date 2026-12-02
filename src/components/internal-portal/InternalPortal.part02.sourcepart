@@ -2195,15 +2195,32 @@
                         inst.status === "Aguardando Triagem"
                           ? "Aguardando Calibração"
                           : inst.status || "Aguardando Calibração";
-                      const hasRegPhoto = !!inst.photoRegistration;
-                      const hasCalPhoto = !!inst.photoCalibrated;
+                      const hasRegPhoto = !!(inst.photoRegistration || inst.photoRegistrationPath);
+                      const hasCalPhoto = !!(inst.photoCalibrated || inst.photoCalibratedPath);
+                      const activeInstReport = reports
+                        .filter((r: any) => r.instrumentId === inst.id && !r.isDeleted)
+                        .sort((a: any, b: any) =>
+                          String(b.id || "").localeCompare(String(a.id || "")),
+                        )[0];
+                      const activeInstRnc = rncByInstrumentIdMap.get(inst.id);
+                      const rowModality = getCalibrationModalityRequirements({
+                        report: activeInstReport,
+                        instrument: inst,
+                        rnc: activeInstRnc,
+                      });
+                      const certEligibility = evaluateCertificateIssuanceEligibility({
+                        instrument: inst,
+                        report: activeInstReport,
+                        isRncIssued,
+                      });
+                      const isFieldSheetEvidence =
+                        inst.registrationEvidenceType === "field_sheet";
 
                       const canAccessCalibrarRole = canAccessModule("calibration");
-
-                      // Para administrador, as fotos não são obrigatórias para abrir calibração ou certificado
                       const canOpenCert =
                         isCalibrated &&
-                        (isUserAdmin || (hasRegPhoto && hasCalPhoto));
+                        !isRncIssued &&
+                        certEligibility.canIssueCertificate;
 
                       return (
                         <tr
@@ -2288,10 +2305,13 @@
                               <span>Ficha do Instrumento</span>
                             </button>
 
-                            {/* Foto Cadastro (Antes do Botão Calibrar) */}
+                            {/* Foto Cadastro / Evidência Documental Inicial (Antes do Botão Calibrar) */}
                             <button
                               onClick={() => {
                                 setPhotoModalInstrument(inst);
+                                setPhotoRegistrationEvidenceType(
+                                  inst.registrationEvidenceType || "photo",
+                                );
                                 setPhotoModalType("registration");
                               }}
                               className={`px-2 py-1 font-semibold rounded text-[10px] whitespace-nowrap shadow-xs flex items-center space-x-1 border transition-all cursor-pointer ${
@@ -2301,23 +2321,35 @@
                               }`}
                               title={
                                 hasRegPhoto
-                                  ? "Foto pós-cadastro do instrumento anexada. Clique para visualizar/alterar."
-                                  : "Anexar Foto após Cadastro do Instrumento (Obrigatório para Calibrar)"
+                                  ? isFieldSheetEvidence
+                                    ? "Evidência documental de campo (ficha preenchida) vinculada. Clique para visualizar."
+                                    : "Foto pós-cadastro do instrumento anexada. Clique para visualizar/alterar."
+                                  : "Anexar Foto após Cadastro ou Ficha Documental de Campo (Obrigatório para Calibrar)"
                               }
                             >
-                              <Camera className="h-3 w-3" />
-                              <span>Foto Cadastro</span>
+                              {isFieldSheetEvidence ? (
+                                <FileText className="h-3 w-3" />
+                              ) : (
+                                <Camera className="h-3 w-3" />
+                              )}
+                              <span>
+                                {hasRegPhoto && isFieldSheetEvidence
+                                  ? "Evidência Campo (Ficha)"
+                                  : "Foto Cadastro"}
+                              </span>
                               {hasRegPhoto && (
                                 <CheckCircle className="h-2.5 w-2.5 text-emerald-600 ml-0.5" />
                               )}
                             </button>
 
-                            {/* Foto Após Laboratório (Antes do Botão Calibrar) */}
+                            {/* Foto Após Laboratório / Status de Campo (Antes do Botão Calibrar) */}
                             <button
                               onClick={() => {
                                 if (!isCalibrationSaved) {
                                   alert(
-                                    "A Foto Após Laboratório só poderá ser anexada após a gravação da ficha de calibração!",
+                                    rowModality.isFieldCalibration
+                                      ? "Para calibrações em campo, a fotografia pós-laboratório não é aplicável. Evidências complementares opcionais podem ser anexadas após salvar a ficha."
+                                      : "A Foto Após Laboratório só poderá ser anexada após a gravação da ficha de calibração!",
                                   );
                                   return;
                                 }
@@ -2327,22 +2359,41 @@
                               className={`px-2 py-1 font-semibold rounded text-[10px] whitespace-nowrap shadow-xs flex items-center space-x-1 border transition-all ${
                                 !isCalibrationSaved
                                   ? "bg-slate-50 text-slate-400 border-slate-200 opacity-60 cursor-not-allowed"
-                                  : hasCalPhoto
-                                    ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100 cursor-pointer"
-                                    : "bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100 cursor-pointer"
+                                  : rowModality.isFieldCalibration
+                                    ? hasCalPhoto
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                                      : "bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100 cursor-pointer"
+                                    : hasCalPhoto
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                                      : "bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100 cursor-pointer"
                               }`}
                               title={
                                 !isCalibrationSaved
                                   ? "Disponível apenas após gravação da ficha de calibração."
-                                  : hasCalPhoto
-                                    ? "Foto após laboratório anexada. Clique para visualizar/alterar."
-                                    : "Anexar Foto após Laboratório (Obrigatório para Certificado / RNC)"
+                                  : rowModality.isFieldCalibration
+                                    ? hasCalPhoto
+                                      ? "Calibração em campo — Evidência complementar opcional anexada. Clique para visualizar."
+                                      : "Não aplicável — Calibração em campo (Foto pós-laboratório e validação IA dispensadas. Clique se desejar anexar evidência complementar opcional)."
+                                    : hasCalPhoto
+                                      ? "Foto após laboratório anexada. Clique para visualizar/alterar."
+                                      : "Anexar Foto após Laboratório (Obrigatório para Certificado / RNC)"
                               }
                             >
                               <Camera className="h-3 w-3" />
-                              <span>Foto Após Laboratório</span>
-                              {hasCalPhoto && (
-                                <CheckCircle className="h-2.5 w-2.5 text-emerald-600 ml-0.5" />
+                              <span>
+                                {rowModality.isFieldCalibration && isCalibrationSaved
+                                  ? hasCalPhoto
+                                    ? "Evidência Campo (Opcional)"
+                                    : "Não aplicável — Calibração em campo"
+                                  : "Foto Após Laboratório"}
+                              </span>
+                              {(hasCalPhoto ||
+                                (rowModality.isFieldCalibration && isCalibrationSaved)) && (
+                                <CheckCircle
+                                  className={`h-2.5 w-2.5 ml-0.5 ${
+                                    hasCalPhoto ? "text-emerald-600" : "text-sky-600"
+                                  }`}
+                                />
                               )}
                             </button>
 
@@ -2421,6 +2472,11 @@
                                   setBenchCustomMaterial("");
                                   setShowBenchMaterialSelector(false);
                                   setBenchMaterialSearch("");
+                                  setBenchTemperature("");
+                                  setBenchHumidity("");
+                                  setBenchEnvironmentalStatus("measured");
+                                  setBenchEnvironmentalJustification("");
+                                  setBenchErrorMessage("");
                                   setSelectedInstId(inst.id);
                                   recordCalibrationStart(inst.id, prevStatus);
                                   setActiveTab("bench");
@@ -2543,22 +2599,11 @@
                               </button>
                             )}
 
-                            {/* Certificado Button (Liberado apenas após a foto pós-laboratório) */}
+                            {/* Certificado Button (Elegibilidade centralizada por modalidade Campo x Laboratório) */}
                             <button
-                              disabled={
-                                !isCalibrated ||
-                                isRncIssued ||
-                                !hasCalPhoto ||
-                                !hasRegPhoto
-                              }
+                              disabled={!canOpenCert}
                               onClick={async () => {
-                                if (
-                                  !isCalibrated ||
-                                  isRncIssued ||
-                                  !hasCalPhoto ||
-                                  !hasRegPhoto
-                                )
-                                  return;
+                                if (!canOpenCert) return;
 
                                 setCertificateReturnTab("instruments");
                                 setFieldServiceTag("");
@@ -2577,21 +2622,15 @@
                                 }
                               }}
                               className={`px-2 py-1 font-semibold rounded text-[10px] whitespace-nowrap shadow-xs flex items-center space-x-1 border transition-colors ${
-                                !isCalibrated ||
-                                isRncIssued ||
-                                !hasCalPhoto ||
-                                !hasRegPhoto
+                                !canOpenCert
                                   ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed opacity-60 shadow-none"
                                   : "bg-amber-500 hover:bg-amber-400 text-white border-amber-500 cursor-pointer"
                               }`}
                               title={
-                                isRncIssued
-                                  ? "Este instrumento possui RNC e não possui certificado."
-                                  : !isCalibrated
-                                    ? "Certificado disponível apenas após a finalização da calibração com aprovação em todas as leituras."
-                                    : !hasCalPhoto || !hasRegPhoto
-                                      ? "Atenção: Anexe a foto após laboratório para liberar o certificado."
-                                      : "Gerar / Visualizar Certificado em PDF"
+                                canOpenCert
+                                  ? "Gerar / Visualizar Certificado em PDF"
+                                  : certEligibility.blockReason ||
+                                    "Certificado indisponível até cumprimento dos requisitos da modalidade."
                               }
                             >
                               <FileCheck className="h-3 w-3" />

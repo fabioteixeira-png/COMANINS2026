@@ -37,6 +37,8 @@ import {
   CalibrationReport,
   RncReport,
   CALIBRATION_LOCATION_LABORATORY,
+  resolveEffectiveCalibrationLocation,
+  formatCertificateEnvironmentalConditions,
   resolveManovacuometroUnitNegative,
   getManovacuometroVacuumDivisor,
   getManovacuometroEffectiveSpan,
@@ -1035,10 +1037,10 @@ export default function ClientPortal({
                   selectedReport?.calibrationProcedure ||
                   (inst as any)?.calibrationProcedure,
               });
-              const calibrationLocation =
-                selectedReport?.calibrationLocation ||
-                (inst as any)?.calibrationLocation ||
-                CALIBRATION_LOCATION_LABORATORY;
+              const calibrationLocation = resolveEffectiveCalibrationLocation({
+                report: selectedReport,
+                instrument: inst,
+              });
               
               let maxHysteresis = 0;
               let maxRepeatability = 0;
@@ -1355,35 +1357,40 @@ export default function ClientPortal({
                       <p className="pl-4 mt-1"><span className="font-bold">Local de calibração:</span> {calibrationLocation}</p>
                     </div>
 
-                    <div>
-                      <p className="font-bold text-sm uppercase mb-1">4. Condições Ambientais:</p>
-                      <div className="pl-4">
-                        <div className="grid grid-cols-2 gap-4">
-                          <div>
-                            <p className="font-bold text-center">Temperatura Ambiente</p>
-                            <p className="text-center">
-                              {selectedReport?.temperature !== undefined && selectedReport?.temperature !== null && (selectedReport?.temperature as any) !== ""
-                                ? `${selectedReport.temperature}ºC`
-                                : (inst as any)?.temperature !== undefined && (inst as any)?.temperature !== null && (inst as any)?.temperature !== ""
-                                ? `${(inst as any).temperature}ºC`
-                                : '20ºC'}{' '}
-                              (± 5ºC)
-                            </p>
-                          </div>
-                          <div>
-                            <p className="font-bold text-center">Umidade Relativa do Ar</p>
-                            <p className="text-center">
-                              {selectedReport?.humidity !== undefined && selectedReport?.humidity !== null && (selectedReport?.humidity as any) !== ""
-                                ? `${selectedReport.humidity}%`
-                                : (inst as any)?.humidity !== undefined && (inst as any)?.humidity !== null && (inst as any)?.humidity !== ""
-                                ? `${(inst as any).humidity}%`
-                                : '50%'}{' '}
-                              (± 20%)
-                            </p>
+                    {(() => {
+                      const formattedEnv = formatCertificateEnvironmentalConditions({
+                        report: selectedReport,
+                        instrument: inst,
+                      });
+                      return (
+                        <div>
+                          <p className="font-bold text-sm uppercase mb-1">4. Condições Ambientais:</p>
+                          <div className="pl-4">
+                            <div className="grid grid-cols-2 gap-4">
+                              <div>
+                                <p className="font-bold text-center">Temperatura Ambiente</p>
+                                <p className="text-center">
+                                  {formattedEnv.temperatureMain}
+                                  {formattedEnv.temperatureSub ? ` ${formattedEnv.temperatureSub}` : ''}
+                                </p>
+                              </div>
+                              <div>
+                                <p className="font-bold text-center">Umidade Relativa do Ar</p>
+                                <p className="text-center">
+                                  {formattedEnv.humidityMain}
+                                  {formattedEnv.humiditySub ? ` ${formattedEnv.humiditySub}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            {formattedEnv.environmentalNote && (
+                              <p className="text-[9px] text-slate-600 text-center mt-1 italic">
+                                {formattedEnv.environmentalNote}
+                              </p>
+                            )}
                           </div>
                         </div>
-                      </div>
-                    </div>
+                      );
+                    })()}
 
                     <div>
                       <p className="font-bold text-sm uppercase mb-1">5. Resumo do Método de Calibração:</p>

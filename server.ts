@@ -9020,6 +9020,14 @@ app.patch('/api/internal/instruments/:id/photo', requireAuth, requireInternalAcc
       }
       updates.photoRegistration = incomingPhotoRegistration;
       if (incomingPhotoRegistrationPath) updates.photoRegistrationPath = incomingPhotoRegistrationPath;
+      const incomingRegType = asLimitedString(req.body?.registrationEvidenceType, 40);
+      if (incomingRegType === 'photo' || incomingRegType === 'field_sheet') {
+        updates.registrationEvidenceType = incomingRegType;
+      }
+      const incomingRegSource = asLimitedString(req.body?.registrationEvidenceSource, 200);
+      if (incomingRegSource) {
+        updates.registrationEvidenceSource = incomingRegSource;
+      }
     }
 
     if (incomingPhotoCalibrated) {
@@ -9031,6 +9039,10 @@ app.patch('/api/internal/instruments/:id/photo', requireAuth, requireInternalAcc
       if (req.body?.photoCalibratedAiValidation && typeof req.body.photoCalibratedAiValidation === 'object') {
         updates.photoCalibratedAiValidation = req.body.photoCalibratedAiValidation;
       }
+      const incomingCompPhoto = typeof req.body?.complementaryFieldPhoto === 'string' ? req.body.complementaryFieldPhoto.trim() : '';
+      const incomingCompPhotoPath = typeof req.body?.complementaryFieldPhotoPath === 'string' ? req.body.complementaryFieldPhotoPath.trim() : '';
+      if (incomingCompPhoto) updates.complementaryFieldPhoto = incomingCompPhoto;
+      if (incomingCompPhotoPath) updates.complementaryFieldPhotoPath = incomingCompPhotoPath;
       const incomingStatus = asLimitedString(req.body?.status, 80);
       if (
         incomingStatus === 'Aguardando Emissão de Certificado' &&

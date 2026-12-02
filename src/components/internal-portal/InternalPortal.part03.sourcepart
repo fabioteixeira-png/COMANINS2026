@@ -259,58 +259,180 @@
                       );
                     })()}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-slate-600 font-bold mb-1 text-sm">
-                          Temperatura (ºC) <span className="text-red-500">*</span>
-                        </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          required
-                          value={benchTemperature}
-                          onChange={(e) => setBenchTemperature(e.target.value === "" ? "" : Number(e.target.value))}
-                          placeholder="Ex: 20.0"
-                          className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 focus:ring-1 focus:ring-royal-blue text-sm"
-                        />
-                        <p className="text-[10px] text-slate-500 mt-1">Regra: 20ºC ± 5ºC</p>
-                      </div>
-                      <div>
-                        <label className="block text-slate-600 font-bold mb-1 text-sm">
-                          Umidade (%) <span className="text-red-500">*</span>
-                        </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          required
-                          value={benchHumidity}
-                          onChange={(e) => setBenchHumidity(e.target.value === "" ? "" : Number(e.target.value))}
-                          placeholder="Ex: 50"
-                          className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 focus:ring-1 focus:ring-royal-blue text-sm"
-                        />
-                        <p className="text-[10px] text-slate-500 mt-1">Regra: 50% ± 20%</p>
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-slate-600 font-bold mb-1 text-sm">
-                        Local de Calibração <span className="text-red-500">*</span>
-                      </label>
-                      <select
-                        required
-                        value={benchCalibrationLocation}
-                        onChange={(e) => setBenchCalibrationLocation(e.target.value)}
-                        className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 focus:ring-1 focus:ring-royal-blue font-semibold text-xs"
-                      >
-                        {CALIBRATION_LOCATION_OPTIONS.map((locOption) => (
-                          <option key={locOption} value={locOption}>
-                            {locOption}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="text-[10px] text-slate-500 mt-1">
-                        Padrão principal: Instalação Permanente do Laboratório Comanins (altere apenas quando o serviço for em campo).
-                      </p>
-                    </div>
+                    {(() => {
+                      const isFieldBench = isFieldCalibrationModality(
+                        benchCalibrationLocation,
+                      );
+                      return (
+                        <>
+                          <div>
+                            <label className="block text-slate-600 font-bold mb-1 text-sm">
+                              Local de Calibração <span className="text-red-500">*</span>
+                            </label>
+                            <select
+                              required
+                              value={benchCalibrationLocation}
+                              onChange={(e) =>
+                                handleBenchCalibrationLocationChange(e.target.value)
+                              }
+                              className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 focus:ring-1 focus:ring-royal-blue font-semibold text-xs"
+                            >
+                              {CALIBRATION_LOCATION_OPTIONS.map((locOption) => (
+                                <option key={locOption} value={locOption}>
+                                  {locOption}
+                                </option>
+                              ))}
+                            </select>
+                            <p className="text-[10px] text-slate-500 mt-1">
+                              {isFieldBench
+                                ? "Modalidade Campo selecionada: foto pós-laboratório e validação IA dispensadas; condições ambientais seguem critério de campo."
+                                : "Padrão principal: Instalação Permanente do Laboratório Comanins (exige faixa 15–25 ºC, 30–70% UR e foto pós-laboratório validada por IA)."}
+                            </p>
+                          </div>
+
+                          {isFieldBench && (
+                            <div className="bg-sky-50/80 border border-sky-200 rounded-lg p-3 space-y-2.5">
+                              <div>
+                                <label className="block text-sky-950 font-bold mb-1 text-xs">
+                                  Controle de Condição Ambiental em Campo{" "}
+                                  <span className="text-red-500">*</span>
+                                </label>
+                                <select
+                                  value={benchEnvironmentalStatus}
+                                  onChange={(e) =>
+                                    setBenchEnvironmentalStatus(
+                                      e.target.value as EnvironmentalConditionStatus,
+                                    )
+                                  }
+                                  className="w-full bg-white border border-sky-300 rounded px-2.5 py-1.5 text-slate-900 font-semibold text-xs focus:ring-1 focus:ring-royal-blue"
+                                >
+                                  <option value="measured">
+                                    1. Condições ambientais medidas no local
+                                  </option>
+                                  <option value="not_required">
+                                    2. Medição ambiental não requerida conforme critério técnico documentado
+                                  </option>
+                                  <option value="pending_review">
+                                    3. Condições ambientais não registradas e pendentes de avaliação técnica
+                                  </option>
+                                </select>
+                              </div>
+
+                              {benchEnvironmentalStatus === "not_required" && (
+                                <div>
+                                  <label className="block text-sky-950 font-bold mb-1 text-xs">
+                                    Justificativa Técnica / Critério Documentado{" "}
+                                    <span className="text-red-500">*</span>
+                                  </label>
+                                  <input
+                                    type="text"
+                                    required
+                                    value={benchEnvironmentalJustification}
+                                    onChange={(e) =>
+                                      setBenchEnvironmentalJustification(e.target.value)
+                                    }
+                                    placeholder="Ex: Procedimento de campo sem influência ambiental significativa na incerteza do ensaio"
+                                    className="w-full bg-white border border-sky-300 rounded px-2.5 py-1.5 text-slate-900 text-xs focus:ring-1 focus:ring-royal-blue"
+                                  />
+                                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                                    {[
+                                      "Ensaio em campo sem influência ambiental relevante conforme procedimento técnico aplicável",
+                                      "Condição operacional da planta dentro da faixa especificada pelos padrões utilizados",
+                                    ].map((preset) => (
+                                      <button
+                                        key={preset}
+                                        type="button"
+                                        onClick={() =>
+                                          setBenchEnvironmentalJustification(preset)
+                                        }
+                                        className="text-[10px] px-2 py-0.5 rounded bg-white border border-sky-300 text-sky-800 hover:bg-sky-100 cursor-pointer transition-colors"
+                                      >
+                                        + {preset}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {benchEnvironmentalStatus === "pending_review" && (
+                                <div className="bg-amber-50 border border-amber-300 rounded p-2 text-[11px] text-amber-900 font-medium">
+                                  Atenção: Fichas com condição ambiental pendente de avaliação técnica ficam bloqueadas para emissão de certificado aprovado até revisão ou registro técnico.
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                              <label className="block text-slate-600 font-bold mb-1 text-sm">
+                                Temperatura (ºC){" "}
+                                {!isFieldBench && (
+                                  <span className="text-red-500">*</span>
+                                )}
+                              </label>
+                              <input
+                                type="number"
+                                step="0.1"
+                                required={!isFieldBench}
+                                value={benchTemperature}
+                                onChange={(e) =>
+                                  setBenchTemperature(
+                                    e.target.value === ""
+                                      ? ""
+                                      : Number(e.target.value),
+                                  )
+                                }
+                                placeholder={
+                                  isFieldBench
+                                    ? "Opcional / medida no local"
+                                    : "Ex: 20.0"
+                                }
+                                className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 focus:ring-1 focus:ring-royal-blue text-sm"
+                              />
+                              <p className="text-[10px] text-slate-500 mt-1">
+                                {isFieldBench
+                                  ? "Campo: registre o valor real quando medido no cliente."
+                                  : "Regra Laboratório: 20ºC ± 5ºC (15 a 25ºC)"}
+                              </p>
+                            </div>
+                            <div>
+                              <label className="block text-slate-600 font-bold mb-1 text-sm">
+                                Umidade (%){" "}
+                                {!isFieldBench && (
+                                  <span className="text-red-500">*</span>
+                                )}
+                              </label>
+                              <input
+                                type="number"
+                                step="0.1"
+                                min={0}
+                                max={100}
+                                required={!isFieldBench}
+                                value={benchHumidity}
+                                onChange={(e) =>
+                                  setBenchHumidity(
+                                    e.target.value === ""
+                                      ? ""
+                                      : Number(e.target.value),
+                                  )
+                                }
+                                placeholder={
+                                  isFieldBench
+                                    ? "Opcional / 0 a 100%"
+                                    : "Ex: 50"
+                                }
+                                className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 focus:ring-1 focus:ring-royal-blue text-sm"
+                              />
+                              <p className="text-[10px] text-slate-500 mt-1">
+                                {isFieldBench
+                                  ? "Campo: informe entre 0% e 100% quando medida."
+                                  : "Regra Laboratório: 50% ± 20% (30 a 70%)"}
+                              </p>
+                            </div>
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -537,7 +659,7 @@
                               <select
                                 value={benchCalibrationLocation}
                                 onChange={(e) =>
-                                  setBenchCalibrationLocation(e.target.value)
+                                  handleBenchCalibrationLocationChange(e.target.value)
                                 }
                                 className="w-full bg-white border border-slate-300 rounded px-2.5 py-1.5 text-slate-900 font-semibold"
                               >
@@ -3612,12 +3734,36 @@
                         : String(inst.tag || "");
 
                     const report = [...reports]
+                      .filter((r: any) => !r.isDeleted)
                       .sort(
                         (a, b) =>
                           new Date(b.date).getTime() -
                           new Date(a.date).getTime(),
                       )
                       .find((r: any) => r.instrumentId === inst.id);
+                    const hasActiveCertRnc = rncReports.some(
+                      (r: any) => r.instrumentId === inst.id && !r.isDeleted,
+                    );
+                    const certViewEligibility =
+                      evaluateCertificateIssuanceEligibility({
+                        instrument: inst,
+                        report,
+                        isRncIssued: hasActiveCertRnc,
+                      });
+                    if (!certViewEligibility.canViewCertificate) {
+                      return (
+                        <div className="p-8 my-8 bg-rose-50 border border-rose-200 rounded-xl text-center space-y-3 print:hidden">
+                          <ShieldAlert className="h-10 w-10 text-rose-600 mx-auto" />
+                          <h3 className="text-sm font-extrabold text-rose-900 uppercase">
+                            Certificado Indisponível para Emissão ou Impressão
+                          </h3>
+                          <p className="text-xs text-rose-800 max-w-lg mx-auto">
+                            {certViewEligibility.blockReason ||
+                              "Os requisitos obrigatórios da modalidade de calibração não foram integralmente cumpridos."}
+                          </p>
+                        </div>
+                      );
+                    }
                     const certificateInstrumentType: InstrumentType =
                       report?.instrumentType || detectInstrumentType(inst);
                     const certificateNorm =
@@ -4192,45 +4338,58 @@
                               <span className="font-bold">
                                 Local de calibração:
                               </span>{" "}
-                              {report?.calibrationLocation ||
-                                (inst as any)?.calibrationLocation ||
-                                CALIBRATION_LOCATION_LABORATORY}
+                              {resolveEffectiveCalibrationLocation({
+                                report,
+                                instrument: inst,
+                              })}
                             </p>
                           </div>
 
-                          <div>
-                            <p className="font-bold text-sm uppercase mb-1">
-                              4. Condições Ambientais:
-                            </p>
-                            <div className="pl-4">
-                              <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                  <p className="font-bold text-center">
-                                    Temperatura Ambiente
-                                  </p>
-                                  <p className="text-center">
-                                    {report?.temperature !== undefined && report?.temperature !== null && (report?.temperature as any) !== ""
-                                      ? `${report.temperature}ºC`
-                                      : (inst as any)?.temperature !== undefined && (inst as any)?.temperature !== null && (inst as any)?.temperature !== ""
-                                      ? `${(inst as any).temperature}ºC`
-                                      : '20ºC'} (± 5ºC)
-                                  </p>
-                                </div>
-                                <div>
-                                  <p className="font-bold text-center">
-                                    Umidade Relativa do Ar
-                                  </p>
-                                  <p className="text-center">
-                                    {report?.humidity !== undefined && report?.humidity !== null && (report?.humidity as any) !== ""
-                                      ? `${report.humidity}%`
-                                      : (inst as any)?.humidity !== undefined && (inst as any)?.humidity !== null && (inst as any)?.humidity !== ""
-                                      ? `${(inst as any).humidity}%`
-                                      : '50%'} (± 20%)
-                                  </p>
+                          {(() => {
+                            const formattedEnv =
+                              formatCertificateEnvironmentalConditions({
+                                report,
+                                instrument: inst,
+                              });
+                            return (
+                              <div>
+                                <p className="font-bold text-sm uppercase mb-1">
+                                  4. Condições Ambientais:
+                                </p>
+                                <div className="pl-4">
+                                  <div className="grid grid-cols-2 gap-4">
+                                    <div>
+                                      <p className="font-bold text-center">
+                                        Temperatura Ambiente
+                                      </p>
+                                      <p className="text-center">
+                                        {formattedEnv.temperatureMain}
+                                        {formattedEnv.temperatureSub
+                                          ? ` ${formattedEnv.temperatureSub}`
+                                          : ""}
+                                      </p>
+                                    </div>
+                                    <div>
+                                      <p className="font-bold text-center">
+                                        Umidade Relativa do Ar
+                                      </p>
+                                      <p className="text-center">
+                                        {formattedEnv.humidityMain}
+                                        {formattedEnv.humiditySub
+                                          ? ` ${formattedEnv.humiditySub}`
+                                          : ""}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  {formattedEnv.environmentalNote && (
+                                    <p className="text-[9px] text-slate-600 text-center mt-1 italic">
+                                      {formattedEnv.environmentalNote}
+                                    </p>
+                                  )}
                                 </div>
                               </div>
-                            </div>
-                          </div>
+                            );
+                          })()}
 
                           <div>
                             <p className="font-bold text-sm uppercase mb-1">
@@ -4850,14 +5009,14 @@
                 return;
               }
 
-              setCertificateReturnTab("field_service");
-              setSelectedCertificateId(instId);
-              setFieldServiceTag(tagData);
-              setFieldServiceEquip(equipmentData);
-              setFieldServiceCertificateContext(context);
-              setFieldServiceCertificateClientId(resolvedClient.client?.id || "");
               try {
                 await markCertificateIssued(instId);
+                setCertificateReturnTab("field_service");
+                setSelectedCertificateId(instId);
+                setFieldServiceTag(tagData);
+                setFieldServiceEquip(equipmentData);
+                setFieldServiceCertificateContext(context);
+                setFieldServiceCertificateClientId(resolvedClient.client?.id || "");
                 setActiveTab("certificados");
               } catch (error: any) {
                 console.error("Erro ao abrir/emitir certificado pelo Serviço de Campo:", error);

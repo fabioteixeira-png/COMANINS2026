@@ -2158,286 +2158,567 @@
         );
       })()}
 
-      {photoModalInstrument && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in print:hidden">
-          <div className="bg-white w-full max-w-xl rounded-2xl border border-slate-200 shadow-2xl overflow-hidden my-8 text-slate-900">
-            {/* Modal Header */}
-            <div className="bg-slate-900 text-white p-5 flex items-center justify-between border-b border-slate-800">
-              <div className="flex items-center space-x-3">
-                <div className="p-2.5 bg-blue-600/20 rounded-xl border border-blue-500/30 text-blue-400">
-                  <Camera className="h-6 w-6" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <span>
-                      {photoModalType === "registration"
-                        ? "Foto Pós-Cadastro do Instrumento"
-                        : "Foto Após Laboratório"}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                        (
-                          photoModalType === "registration"
-                            ? photoModalInstrument.photoRegistration
-                            : photoModalInstrument.photoCalibrated
-                        )
-                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                          : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                      }`}
-                    >
-                      {(
-                        photoModalType === "registration"
-                          ? photoModalInstrument.photoRegistration
-                          : photoModalInstrument.photoCalibrated
-                      )
-                        ? "✓ Anexada"
-                        : "⚠️ Pendente"}
-                    </span>
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Certificado:{" "}
-                    <span className="font-mono text-slate-200 font-bold">
-                      {photoModalInstrument.certificateNumber ||
-                        photoModalInstrument.coma}
-                    </span>{" "}
-                    • TAG:{" "}
-                    <span className="font-mono text-slate-200">
-                      {photoModalInstrument.tag || "N/A"}
-                    </span>
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPhotoModalInstrument(null)}
-                className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+      {photoModalInstrument &&
+        (() => {
+          const modalActiveReport = reports
+            .filter(
+              (r: any) =>
+                r.instrumentId === photoModalInstrument.id && !r.isDeleted,
+            )
+            .sort((a: any, b: any) =>
+              String(b.id || "").localeCompare(String(a.id || "")),
+            )[0];
+          const modalActiveRnc = rncReports.find(
+            (r: any) =>
+              r.instrumentId === photoModalInstrument.id && !r.isDeleted,
+          );
+          const modalModality = getCalibrationModalityRequirements({
+            report: modalActiveReport,
+            instrument: photoModalInstrument,
+            rnc: modalActiveRnc,
+          });
+          const isFieldCalModal = modalModality.isFieldCalibration;
+          const isFieldSheetReg =
+            photoModalInstrument.registrationEvidenceType === "field_sheet";
 
-            {/* Modal Body */}
-            <div className="p-6 space-y-5">
-              <div className="text-xs text-slate-600 bg-slate-50 p-3.5 rounded-xl border border-slate-200 leading-relaxed">
-                {photoModalType === "registration" ? (
-                  <p>
-                    <strong className="text-slate-800">Instrução:</strong> Anexe
-                    a foto do equipamento logo após o seu cadastro no sistema.{" "}
-                    <span className="text-amber-800 font-semibold">
-                      Esta foto é obrigatória para liberar a calibração na
-                      bancada.
-                    </span>
-                  </p>
-                ) : (
-                  (() => {
-                    const modalInstType = detectInstrumentType(photoModalInstrument);
-                    const requiresScaleInPhoto =
-                      modalInstType === "manometro" ||
-                      modalInstType === "manovacuometro" ||
-                      modalInstType === "termometro";
-                    return (
-                      <div className="space-y-1.5">
-                        <p>
-                          <strong className="text-slate-800">Instrução:</strong> Anexe
-                          a foto do instrumento após a finalização no laboratório.{" "}
-                          <span className="text-amber-800 font-semibold">
-                            Esta foto é obrigatória para abrir e emitir o certificado
-                            ou imprimir o RNC.
-                          </span>
-                        </p>
-                        <p className="text-[11px] text-slate-600 pt-1 border-t border-slate-200/80">
-                          <strong className="text-blue-800">Validação IA:</strong>{" "}
-                          {requiresScaleInPhoto
-                            ? "Para Manômetros e Termômetros, a IA verifica a faixa/escala do mostrador e o nº do certificado na etiqueta de calibração."
-                            : "Exceção ativa (Transmissor / PSV / PCV / Pressostato / Termostato): a IA verifica apenas a presença da etiqueta de calibração e a compatibilidade do nº do certificado com o cadastro (sem exigência de escala/range)."}
-                        </p>
-                      </div>
-                    );
-                  })()
-                )}
-              </div>
+          // Evidências já anexadas na mesma guia de entrada ou mesmo cliente para reaproveitamento sem upload duplicado
+          const parentIntake = savedIntakes.find(
+            (intake: any) =>
+              String(intake.numEntrada || "").trim() !== "" &&
+              String(intake.numEntrada || "").trim() ===
+                String(photoModalInstrument.numeroDaEntrada || "").trim(),
+          );
+          const intakePhotosList: Array<{ url: string; label: string }> =
+            Array.isArray(parentIntake?.photos)
+              ? parentIntake.photos
+                  .filter(Boolean)
+                  .map((url: string, idx: number) => ({
+                    url,
+                    label: `Anexo ${idx + 1} da Guia de Entrada #${parentIntake.numEntrada}`,
+                  }))
+              : [];
+          const peerFieldSheetSources: Array<{
+            url: string;
+            path?: string;
+            label: string;
+          }> = instruments
+            .filter(
+              (peer: any) =>
+                peer.id !== photoModalInstrument.id &&
+                peer.clientId === photoModalInstrument.clientId &&
+                Boolean(peer.photoRegistration) &&
+                (peer.registrationEvidenceType === "field_sheet" ||
+                  (photoModalInstrument.numeroDaEntrada &&
+                    peer.numeroDaEntrada ===
+                      photoModalInstrument.numeroDaEntrada)),
+            )
+            .slice(0, 4)
+            .map((peer: any) => ({
+              url: peer.photoRegistration,
+              path: peer.photoRegistrationPath,
+              label: `Ficha/Evidência de ${peer.tag || peer.certificateNumber || peer.id}`,
+            }));
 
-              {(() => {
-                const currentPhoto =
-                  photoModalType === "registration"
-                    ? photoModalInstrument.photoRegistration
-                    : photoModalInstrument.photoCalibrated;
-                const isConcluded =
-                  photoModalInstrument.status === "Calibrado" ||
-                  photoModalInstrument.status ===
-                    "Aguardando Emissão de Certificado" ||
-                  photoModalInstrument.status === "Disponível para Retirada" ||
-                  photoModalInstrument.status === "Entregue" ||
-                  photoModalInstrument.status === "Não Conforme";
-                const isRegPhoto = photoModalType === "registration";
-
-                // Registration: cannot edit if calibration completed and non-admin
-                // Laboratory: once inserted, can only be changed/deleted by admin
-                const isDeliveredLocked = photoModalInstrument.status === "Entregue";
-                const cannotModify = isDeliveredLocked || (isRegPhoto
-                  ? isConcluded
-                  : !!currentPhoto);
-
-                if (currentPhoto) {
-                  return (
-                    <div className="space-y-4">
-                      <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 max-h-80 flex items-center justify-center shadow-inner group p-2">
-                        <img
-                          src={currentPhoto}
-                          alt={
-                            photoModalType === "registration"
-                              ? "Foto do Cadastro"
-                              : "Foto Após Laboratório"
-                          }
-                          className="max-h-72 w-auto object-contain rounded-lg"
-                        />
-                        <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center space-x-3">
-                          <button
-                            type="button"
-                            onClick={() => setFullscreenPhoto(currentPhoto)}
-                            className="px-3 py-2 bg-white text-slate-800 rounded-xl text-xs font-bold shadow-md hover:bg-slate-100 transition-transform hover:scale-105 flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <Eye className="h-4 w-4 text-blue-600" />
-                            <span>Ver em Tamanho Cheio</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {cannotModify ? (
-                        <div className="bg-amber-50 border border-amber-200 text-amber-800 p-4 rounded-xl text-xs font-medium space-y-1">
-                          <div className="flex items-center gap-2 font-bold text-amber-900">
-                            <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0" />
-                            <span>
-                              {isDeliveredLocked
-                                ? "Registro Bloqueado após Entrega"
-                                : "Correção Administrativa Obrigatória"}
-                            </span>
-                          </div>
-                          {isDeliveredLocked ? (
-                            <p>
-                              A entrega desta entrada foi concluída. Este registro
-                              fotográfico é imutável e permanece disponível apenas
-                              para visualização e rastreabilidade.
-                            </p>
-                          ) : isRegPhoto ? (
-                            <p>
-                              Como a calibração já está concluída e o
-                              certificado foi emitido, a foto de cadastro não
-                              pode ser alterada ou excluída por técnicos para
-                              garantir a rastreabilidade.
-                            </p>
-                          ) : (
-                            <p>
-                              Como a foto após laboratório já foi inserida, ela só pode ser substituída ou removida pelo botão Correção Admin, com nova validação da senha administrativa.
-                            </p>
-                          )}
-                        </div>
+          return (
+            <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in print:hidden">
+              <div className="bg-white w-full max-w-xl rounded-2xl border border-slate-200 shadow-2xl overflow-hidden my-8 text-slate-900">
+                {/* Modal Header */}
+                <div className="bg-slate-900 text-white p-5 flex items-center justify-between border-b border-slate-800">
+                  <div className="flex items-center space-x-3">
+                    <div className="p-2.5 bg-blue-600/20 rounded-xl border border-blue-500/30 text-blue-400">
+                      {photoModalType === "registration" && isFieldSheetReg ? (
+                        <FileText className="h-6 w-6" />
                       ) : (
-                        <div className="flex items-center justify-between pt-2">
-                          <label className="inline-flex items-center space-x-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl border border-slate-300 transition-colors cursor-pointer">
-                            <Upload className="h-4 w-4 text-slate-600" />
-                            <span>
-                              {isUploadingInstPhoto
-                                ? (photoUploadStage || "Substituindo...")
-                                : "Substituir Foto"}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/*,.heic,.heif"
-                              disabled={isUploadingInstPhoto}
-                              onChange={handleUploadInstrumentPhoto}
-                              className="hidden"
-                            />
-                          </label>
-
-                          {isUserAdmin && (
-                            <button
-                              type="button"
-                              onClick={handleDeleteInstrumentPhoto}
-                              disabled={isUploadingInstPhoto}
-                              className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-xl border border-rose-200 transition-colors flex items-center gap-1.5 cursor-pointer"
-                              title="Excluir foto (requer senha do Administrador logado)"
-                            >
-                              <Trash2 className="h-4 w-4 text-rose-600" />
-                              <span>Excluir Foto</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                }
-
-                return (
-                  <div className="border-2 border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-4 hover:border-blue-500 transition-colors bg-slate-50/50">
-                    <div className="mx-auto w-14 h-14 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shadow-xs">
-                      {isUploadingInstPhoto ? (
-                        <RefreshCw className="h-7 w-7 animate-spin" />
-                      ) : (
-                        <Camera className="h-7 w-7" />
+                        <Camera className="h-6 w-6" />
                       )}
                     </div>
                     <div>
-                      <h4 className="font-bold text-slate-800 text-sm">
-                        {photoModalType === "registration"
-                          ? "Nenhuma Foto do Cadastro Anexada"
-                          : "Nenhuma Foto Após Laboratório Anexada"}
-                      </h4>
-                      <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                        {cannotModify
-                          ? "A calibração está concluída e nenhuma foto de cadastro foi anexada."
-                          : "Clique abaixo para selecionar a foto no seu computador. A imagem será comprimida automaticamente para carregamento rápido."}
+                      <h3 className="text-base font-bold text-white flex items-center gap-2 flex-wrap">
+                        <span>
+                          {photoModalType === "registration"
+                            ? isFieldSheetReg
+                              ? "Evidência Documental Inicial (Ficha de Campo)"
+                              : "Foto Pós-Cadastro / Evidência Inicial"
+                            : isFieldCalModal
+                              ? "Foto Após Laboratório — Calibração em Campo"
+                              : "Foto Após Laboratório"}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                            photoModalType === "calibrated" &&
+                            isFieldCalModal &&
+                            !photoModalInstrument.photoCalibrated
+                              ? "bg-sky-500/20 text-sky-300 border border-sky-500/40"
+                              : (
+                                    photoModalType === "registration"
+                                      ? photoModalInstrument.photoRegistration
+                                      : photoModalInstrument.photoCalibrated
+                                  )
+                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                                : "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                          }`}
+                        >
+                          {photoModalType === "calibrated" &&
+                          isFieldCalModal &&
+                          !photoModalInstrument.photoCalibrated
+                            ? "Não aplicável — Calibração em campo"
+                            : (
+                                  photoModalType === "registration"
+                                    ? photoModalInstrument.photoRegistration
+                                    : photoModalInstrument.photoCalibrated
+                                )
+                              ? "✓ Anexada"
+                              : "⚠️ Pendente"}
+                        </span>
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Certificado:{" "}
+                        <span className="font-mono text-slate-200 font-bold">
+                          {photoModalInstrument.certificateNumber ||
+                            photoModalInstrument.coma}
+                        </span>{" "}
+                        • TAG:{" "}
+                        <span className="font-mono text-slate-200">
+                          {photoModalInstrument.tag || "N/A"}
+                        </span>
                       </p>
                     </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPhotoModalInstrument(null)}
+                    className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
 
-                    {!cannotModify && (
-                      <label className="inline-flex items-center space-x-2 px-5 py-2.5 bg-royal-blue hover:bg-blue-700 text-white font-semibold text-xs rounded-xl transition-all shadow-md cursor-pointer">
-                        <Plus className="h-4 w-4" />
-                        <span>
-                          {isUploadingInstPhoto
-                            ? (photoUploadStage || "Otimizando e Salvando...")
-                            : "Selecionar Foto (Celular ou Computador)"}
-                        </span>
-                        <input
-                          type="file"
-                          accept="image/*,.heic,.heif"
-                          disabled={isUploadingInstPhoto}
-                          onChange={handleUploadInstrumentPhoto}
-                          className="hidden"
-                        />
-                      </label>
-                    )}
-
-                    {cannotModify && (
-                      <div className="bg-amber-50 border border-amber-200 text-amber-800 p-4 rounded-xl text-xs font-medium max-w-md mx-auto">
-                        <div className="flex items-center justify-center gap-1.5 font-bold text-amber-900 mb-1">
-                          <ShieldAlert className="h-4.5 w-4.5 text-amber-600 shrink-0" />
-                          <span>Adição Bloqueada</span>
-                        </div>
+                {/* Modal Body */}
+                <div className="p-6 space-y-5">
+                  <div className="text-xs text-slate-600 bg-slate-50 p-3.5 rounded-xl border border-slate-200 leading-relaxed">
+                    {photoModalType === "registration" ? (
+                      <div className="space-y-2">
                         <p>
-                          A calibração foi concluída, portanto novos registros
-                          fotográficos de cadastro não podem ser inseridos.
+                          <strong className="text-slate-800">Instrução:</strong>{" "}
+                          Anexe a evidência inicial do instrumento após o seu
+                          cadastro. Para{" "}
+                          <strong>calibrações em campo</strong>, é permitido
+                          utilizar a{" "}
+                          <strong>
+                            ficha de calibração preenchida nas instalações do
+                            cliente
+                          </strong>{" "}
+                          (contendo TAG/nº de série, data e resultados) como
+                          evidência documental inicial, ou vincular um anexo já
+                          existente sem reenvio duplicado.{" "}
+                          <span className="text-amber-800 font-semibold">
+                            Esta evidência inicial é obrigatória para liberar a
+                            calibração na bancada.
+                          </span>
+                        </p>
+                        <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center gap-2">
+                          <span className="font-bold text-slate-700 text-[11px]">
+                            Tipo da Evidência Inicial:
+                          </span>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPhotoRegistrationEvidenceType("photo")
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                                photoRegistrationEvidenceType === "photo"
+                                  ? "bg-royal-blue text-white border-royal-blue"
+                                  : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+                              }`}
+                            >
+                              <Camera className="h-3 w-3" />
+                              <span>Fotografia Real do Instrumento</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPhotoRegistrationEvidenceType("field_sheet")
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer flex items-center gap-1 ${
+                                photoRegistrationEvidenceType === "field_sheet"
+                                  ? "bg-sky-700 text-white border-sky-700"
+                                  : "bg-white text-slate-700 border-slate-300 hover:bg-slate-100"
+                              }`}
+                            >
+                              <FileText className="h-3 w-3" />
+                              <span>
+                                Ficha de Calibração de Campo (Evidência
+                                Documental)
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : isFieldCalModal ? (
+                      <div className="space-y-1.5 bg-sky-50/70 -m-1 p-2.5 rounded-lg border border-sky-200 text-sky-950">
+                        <p className="font-bold text-sky-900 flex items-center gap-1.5">
+                          <CheckCircle className="h-4 w-4 text-sky-600 shrink-0" />
+                          <span>Não aplicável — Calibração em campo</span>
+                        </p>
+                        <p className="text-[11px] text-sky-900">
+                          Para calibrações executadas em campo, a fotografia
+                          após laboratório e a validação por inteligência
+                          artificial são dispensadas. Não é exigido segundo
+                          upload da ficha documental para emitir o certificado
+                          ou RNC. Se desejar, você pode anexar abaixo uma
+                          evidência complementar de campo opcional (sem
+                          execução da IA pós-laboratório).
                         </p>
                       </div>
+                    ) : (
+                      (() => {
+                        const modalInstType =
+                          detectInstrumentType(photoModalInstrument);
+                        const requiresScaleInPhoto =
+                          modalInstType === "manometro" ||
+                          modalInstType === "manovacuometro" ||
+                          modalInstType === "termometro";
+                        return (
+                          <div className="space-y-1.5">
+                            <p>
+                              <strong className="text-slate-800">
+                                Instrução:
+                              </strong>{" "}
+                              Anexe a foto do instrumento após a finalização no
+                              laboratório.{" "}
+                              <span className="text-amber-800 font-semibold">
+                                Esta foto é obrigatória para abrir e emitir o
+                                certificado ou imprimir o RNC.
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-slate-600 pt-1 border-t border-slate-200/80">
+                              <strong className="text-blue-800">
+                                Validação IA:
+                              </strong>{" "}
+                              {requiresScaleInPhoto
+                                ? "Para Manômetros e Termômetros, a IA verifica a faixa/escala do mostrador e o nº do certificado na etiqueta de calibração."
+                                : "Exceção ativa (Transmissor / PSV / PCV / Pressostato / Termostato): a IA verifica apenas a presença da etiqueta de calibração e a compatibilidade do nº do certificado com o cadastro (sem exigência de escala/range)."}
+                            </p>
+                          </div>
+                        );
+                      })()
                     )}
                   </div>
-                );
-              })()}
-            </div>
 
-            {/* Modal Footer */}
-            <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setPhotoModalInstrument(null)}
-                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs rounded-xl transition-colors cursor-pointer"
-              >
-                Fechar
-              </button>
+                  {(() => {
+                    const currentPhoto =
+                      photoModalType === "registration"
+                        ? photoModalInstrument.photoRegistration
+                        : photoModalInstrument.photoCalibrated;
+                    const isConcluded =
+                      photoModalInstrument.status === "Calibrado" ||
+                      photoModalInstrument.status ===
+                        "Aguardando Emissão de Certificado" ||
+                      photoModalInstrument.status ===
+                        "Disponível para Retirada" ||
+                      photoModalInstrument.status ===
+                        "Disponível na Prateleira" ||
+                      photoModalInstrument.status === "Entregue" ||
+                      photoModalInstrument.status === "Não Conforme";
+                    const isRegPhoto = photoModalType === "registration";
+
+                    const isDeliveredLocked =
+                      photoModalInstrument.status === "Entregue";
+                    const cannotModify =
+                      isDeliveredLocked ||
+                      (isRegPhoto ? isConcluded : !!currentPhoto);
+
+                    if (currentPhoto) {
+                      return (
+                        <div className="space-y-4">
+                          <div className="flex items-center justify-between px-1">
+                            <span className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                              {isRegPhoto ? (
+                                isFieldSheetReg ? (
+                                  <>
+                                    <FileText className="h-3.5 w-3.5 text-sky-700" />
+                                    <span>
+                                      Classificação: Evidência Documental de
+                                      Campo (Ficha Preenchida)
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Camera className="h-3.5 w-3.5 text-emerald-700" />
+                                    <span>
+                                      Classificação: Fotografia Real do
+                                      Instrumento
+                                    </span>
+                                  </>
+                                )
+                              ) : isFieldCalModal ? (
+                                <>
+                                  <Camera className="h-3.5 w-3.5 text-sky-700" />
+                                  <span>
+                                    Evidência Complementar de Campo (Opcional —
+                                    sem validação IA pós-laboratório)
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <Camera className="h-3.5 w-3.5 text-emerald-700" />
+                                  <span>
+                                    Fotografia Pós-Laboratório Permanente
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                            {isRegPhoto &&
+                              photoModalInstrument.registrationEvidenceSource && (
+                                <span className="text-[10px] font-mono text-slate-500">
+                                  Origem:{" "}
+                                  {
+                                    photoModalInstrument.registrationEvidenceSource
+                                  }
+                                </span>
+                              )}
+                          </div>
+
+                          <div className="relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 max-h-80 flex items-center justify-center shadow-inner group p-2">
+                            <img
+                              src={currentPhoto}
+                              alt={
+                                photoModalType === "registration"
+                                  ? isFieldSheetReg
+                                    ? "Evidência Documental de Campo"
+                                    : "Foto do Cadastro"
+                                  : "Foto Após Laboratório"
+                              }
+                              className="max-h-72 w-auto object-contain rounded-lg"
+                            />
+                            <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center space-x-3">
+                              <button
+                                type="button"
+                                onClick={() => setFullscreenPhoto(currentPhoto)}
+                                className="px-3 py-2 bg-white text-slate-800 rounded-xl text-xs font-bold shadow-md hover:bg-slate-100 transition-transform hover:scale-105 flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Eye className="h-4 w-4 text-blue-600" />
+                                <span>Ver em Tamanho Cheio</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {cannotModify ? (
+                            <div className="bg-amber-50 border border-amber-200 text-amber-800 p-4 rounded-xl text-xs font-medium space-y-1">
+                              <div className="flex items-center gap-2 font-bold text-amber-900">
+                                <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0" />
+                                <span>
+                                  {isDeliveredLocked
+                                    ? "Registro Bloqueado após Entrega"
+                                    : "Correção Administrativa Obrigatória"}
+                                </span>
+                              </div>
+                              {isDeliveredLocked ? (
+                                <p>
+                                  A entrega desta entrada foi concluída. Este
+                                  registro é imutável e permanece disponível
+                                  apenas para visualização e rastreabilidade.
+                                </p>
+                              ) : isRegPhoto ? (
+                                <p>
+                                  Como a calibração já está concluída, a
+                                  evidência inicial não pode ser alterada ou
+                                  excluída por técnicos para garantir a
+                                  rastreabilidade.
+                                </p>
+                              ) : (
+                                <p>
+                                  Como a evidência já foi inserida, ela só pode
+                                  ser substituída ou removida pelo botão
+                                  Correção Admin, com validação da senha
+                                  administrativa.
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between pt-2">
+                              <label className="inline-flex items-center space-x-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl border border-slate-300 transition-colors cursor-pointer">
+                                <Upload className="h-4 w-4 text-slate-600" />
+                                <span>
+                                  {isUploadingInstPhoto
+                                    ? photoUploadStage || "Substituindo..."
+                                    : "Substituir Arquivo"}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/*,.heic,.heif"
+                                  disabled={isUploadingInstPhoto}
+                                  onChange={handleUploadInstrumentPhoto}
+                                  className="hidden"
+                                />
+                              </label>
+
+                              {isUserAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={handleDeleteInstrumentPhoto}
+                                  disabled={isUploadingInstPhoto}
+                                  className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs rounded-xl border border-rose-200 transition-colors flex items-center gap-1.5 cursor-pointer"
+                                  title="Excluir foto (requer senha do Administrador logado)"
+                                >
+                                  <Trash2 className="h-4 w-4 text-rose-600" />
+                                  <span>Excluir Foto</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="space-y-4">
+                        <div className="border-2 border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-4 hover:border-blue-500 transition-colors bg-slate-50/50">
+                          <div className="mx-auto w-14 h-14 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 shadow-xs">
+                            {isUploadingInstPhoto ? (
+                              <RefreshCw className="h-7 w-7 animate-spin" />
+                            ) : photoModalType === "registration" &&
+                              photoRegistrationEvidenceType === "field_sheet" ? (
+                              <FileText className="h-7 w-7" />
+                            ) : (
+                              <Camera className="h-7 w-7" />
+                            )}
+                          </div>
+                          <div>
+                            <h4 className="font-bold text-slate-800 text-sm">
+                              {photoModalType === "registration"
+                                ? photoRegistrationEvidenceType === "field_sheet"
+                                  ? "Nenhuma Ficha Documental de Campo Anexada"
+                                  : "Nenhuma Foto do Cadastro Anexada"
+                                : isFieldCalModal
+                                  ? "Não aplicável — Calibração em campo (Evidência Complementar Opcional)"
+                                  : "Nenhuma Foto Após Laboratório Anexada"}
+                            </h4>
+                            <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                              {cannotModify
+                                ? "A calibração está concluída e nenhuma evidência foi anexada."
+                                : photoModalType === "calibrated" &&
+                                    isFieldCalModal
+                                  ? "A fotografia pós-laboratório não é exigida para calibração em campo. Utilize o botão abaixo somente se desejar anexar uma evidência complementar opcional."
+                                  : "Clique abaixo para selecionar a imagem ou ficha preenchida em campo. O arquivo será otimizado automaticamente."}
+                            </p>
+                          </div>
+
+                          {!cannotModify && (
+                            <label className="inline-flex items-center space-x-2 px-5 py-2.5 bg-royal-blue hover:bg-blue-700 text-white font-semibold text-xs rounded-xl transition-all shadow-md cursor-pointer">
+                              <Plus className="h-4 w-4" />
+                              <span>
+                                {isUploadingInstPhoto
+                                  ? photoUploadStage ||
+                                    "Otimizando e Salvando..."
+                                  : photoModalType === "registration"
+                                    ? photoRegistrationEvidenceType ===
+                                      "field_sheet"
+                                      ? "Anexar Ficha de Calibração de Campo"
+                                      : "Selecionar Foto (Celular ou Computador)"
+                                    : isFieldCalModal
+                                      ? "Anexar Evidência Complementar de Campo (Opcional)"
+                                      : "Selecionar Foto (Celular ou Computador)"}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*,.heic,.heif"
+                                disabled={isUploadingInstPhoto}
+                                onChange={handleUploadInstrumentPhoto}
+                                className="hidden"
+                              />
+                            </label>
+                          )}
+
+                          {cannotModify && (
+                            <div className="bg-amber-50 border border-amber-200 text-amber-800 p-4 rounded-xl text-xs font-medium max-w-md mx-auto">
+                              <div className="flex items-center justify-center gap-1.5 font-bold text-amber-900 mb-1">
+                                <ShieldAlert className="h-4.5 w-4.5 text-amber-600 shrink-0" />
+                                <span>Adição Bloqueada</span>
+                              </div>
+                              <p>
+                                A calibração foi concluída, portanto novos
+                                registros iniciais não podem ser inseridos sem
+                                correção administrativa.
+                              </p>
+                            </div>
+                          )}
+                        </div>
+
+                        {photoModalType === "registration" &&
+                          !cannotModify &&
+                          (intakePhotosList.length > 0 ||
+                            peerFieldSheetSources.length > 0) && (
+                            <div className="bg-sky-50 border border-sky-200 rounded-xl p-3.5 space-y-2">
+                              <p className="text-[11px] font-bold text-sky-900">
+                                Reaproveitar Arquivo Já Anexado (Sem Novo Upload Duplicado):
+                              </p>
+                              <div className="flex flex-wrap gap-2">
+                                {intakePhotosList.map((item, idx) => (
+                                  <button
+                                    key={`intake-ev-${idx}`}
+                                    type="button"
+                                    disabled={isUploadingInstPhoto}
+                                    onClick={() =>
+                                      void handleLinkExistingEvidenceAsRegistration(
+                                        {
+                                          sourceUrl: item.url,
+                                          sourceLabel: item.label,
+                                          evidenceType:
+                                            photoRegistrationEvidenceType,
+                                        },
+                                      )
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-sky-100 text-sky-900 border border-sky-300 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                                  >
+                                    <Paperclip className="h-3 w-3 text-sky-700" />
+                                    <span>Vincular {item.label}</span>
+                                  </button>
+                                ))}
+                                {peerFieldSheetSources.map((peer, idx) => (
+                                  <button
+                                    key={`peer-ev-${idx}`}
+                                    type="button"
+                                    disabled={isUploadingInstPhoto}
+                                    onClick={() =>
+                                      void handleLinkExistingEvidenceAsRegistration(
+                                        {
+                                          sourceUrl: peer.url,
+                                          sourcePath: peer.path,
+                                          sourceLabel: peer.label,
+                                          evidenceType: "field_sheet",
+                                        },
+                                      )
+                                    }
+                                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-sky-100 text-sky-900 border border-sky-300 text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                                  >
+                                    <FileText className="h-3 w-3 text-sky-700" />
+                                    <span>Reutilizar {peer.label}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Modal Footer */}
+                <div className="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setPhotoModalInstrument(null)}
+                    className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+                  >
+                    Fechar
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          );
+        })()}
 
       {/* LOTE 38 — autenticação para Correção Administrativa */}
       {showAdminCorrectionAuthModal && adminCorrectionTarget && (
@@ -4404,7 +4685,25 @@
           const currentInst =
             selectedRncInstrument ||
             instruments.find((i) => i.id === selectedRncForView.instrumentId);
-          const hasLabPhoto = !!currentInst?.photoCalibrated;
+          const rncAssociatedReport = reports
+            .filter(
+              (r: any) =>
+                r.instrumentId === selectedRncForView.instrumentId &&
+                !r.isDeleted,
+            )
+            .sort((a: any, b: any) =>
+              String(b.id || "").localeCompare(String(a.id || "")),
+            )[0];
+          const rncModality = getCalibrationModalityRequirements({
+            report: rncAssociatedReport,
+            rnc: selectedRncForView,
+            instrument: currentInst,
+          });
+          const hasLabPhoto = !!(
+            currentInst?.photoCalibrated || currentInst?.photoCalibratedPath
+          );
+          const canPrintRnc =
+            !rncModality.requiresPostLabPhoto || hasLabPhoto;
           return (
             <div className="fixed inset-0 bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 overflow-y-auto animate-fade-in">
               <div className="bg-white w-full max-w-4xl rounded-2xl border border-slate-200 shadow-2xl overflow-hidden my-6 text-slate-900 flex flex-col max-h-[92vh] print:max-h-none print:shadow-none print:border-none print:m-0 print:w-full">
@@ -4421,23 +4720,23 @@
                     <button
                       type="button"
                       onClick={() => {
-                        if (!hasLabPhoto) {
+                        if (!canPrintRnc) {
                           alert(
-                            "A impressão do RNC está bloqueada. Insira a Foto Após Laboratório no instrumento para habilitar a impressão.",
+                            "A impressão do RNC de laboratório permanente está bloqueada. Insira a Foto Após Laboratório no instrumento para habilitar a impressão.",
                           );
                           return;
                         }
                         window.print();
                       }}
                       className={`px-3.5 py-1.5 rounded-lg font-bold text-xs shadow-sm flex items-center space-x-1.5 transition-all cursor-pointer ${
-                        hasLabPhoto
+                        canPrintRnc
                           ? "bg-rose-600 hover:bg-rose-700 text-white"
                           : "bg-slate-300 text-slate-500 border border-slate-200 cursor-not-allowed opacity-60"
                       }`}
                       title={
-                        hasLabPhoto
+                        canPrintRnc
                           ? "Imprimir RNC"
-                          : "A impressão do RNC só é liberada após anexar a Foto Após Laboratório no instrumento."
+                          : "A impressão do RNC de laboratório permanente só é liberada após anexar a Foto Após Laboratório no instrumento."
                       }
                     >
                       <Printer className="h-4 w-4" />
@@ -4461,17 +4760,18 @@
 
                 {/* Printable Document Body */}
                 <div className="p-8 overflow-y-auto space-y-6 text-slate-900 font-sans text-xs bg-white print:p-0 print:overflow-visible">
-                  {/* Warning block if hasLabPhoto is false */}
-                  {!hasLabPhoto && (
+                  {/* Warning block if canPrintRnc is false (Laboratório Permanente sem Foto Após Laboratório) */}
+                  {!canPrintRnc && (
                     <div className="bg-rose-50 border border-rose-200 text-rose-800 p-4 rounded-xl text-xs font-semibold flex items-center gap-2.5 print:hidden">
                       <ShieldAlert className="h-5 w-5 text-rose-600 shrink-0" />
                       <div>
                         <p className="font-bold text-rose-900">
-                          Impressão Bloqueada
+                          Impressão Bloqueada (Laboratório Permanente)
                         </p>
                         <p className="font-medium text-[11px] text-rose-800 mt-0.5">
-                          Este é um Relatório de Não Conformidade (RNC). A
-                          impressão só é permitida após anexar a{" "}
+                          Este é um Relatório de Não Conformidade (RNC) de
+                          laboratório permanente. A impressão só é permitida
+                          após anexar a{" "}
                           <strong className="underline">
                             Foto Após Laboratório
                           </strong>{" "}

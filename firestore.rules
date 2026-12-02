@@ -484,7 +484,11 @@ service cloud.firestore {
           'rangeMin', 'rangeMax', 'unit', 'unitNegative', 'rangeMin2', 'rangeMax2', 'unit2',
           'accuracyClass', 'escala', 'escala2', 'unidade2', 'mpe',
           'material', 'conexao', 'diametro', 'numeroDaEntrada', 'dataEntrada',
-          'condicaoDeEntrada', 'observacoes', 'materialDeRetorno', 'dataDeRetorno'
+          'condicaoDeEntrada', 'observacoes', 'materialDeRetorno', 'dataDeRetorno',
+          'calibrationLocation', 'calibrationProcedure',
+          'temperature', 'humidity',
+          'environmentalConditionStatus', 'environmentalConditionJustification',
+          'environmentalConditionReviewedBy', 'environmentalConditionReviewedAt'
         ]);
     }
 
@@ -537,6 +541,9 @@ service cloud.firestore {
           'acceptanceCriterion', 'maxBlowdownPercent',
           'regulatorMode', 'regulatorActuation',
           'accuracyClass', 'subdivision', 'mpe', 'temperature', 'humidity',
+          'environmentalConditionStatus', 'environmentalConditionJustification',
+          'environmentalConditionReviewedBy', 'environmentalConditionReviewedAt',
+          'registrationEvidenceType', 'registrationEvidenceSource',
           'unitNegative', 'rangeMin',
           'calibrationRangeMin', 'calibrationRangeMax', 'calibrationRange', 'isCustomCalibrationRange',
           'calibrationLocation', 'calibrationProcedure',
@@ -597,9 +604,10 @@ service cloud.firestore {
         && archiveFieldsAbsentOnCreate()
         && (!calibrationWriteTargetsAdministrativeReplacement() || isAdministrator());
       // Certificados associados a instrumento já entregue não podem ser
-      // regravados. Campos de arquivamento são exclusivos do backend.
+      // regravados. Campos de arquivamento e a modalidade (calibrationLocation) são imutáveis no update.
       allow update: if hasEditModule('calibration')
         && archiveFieldsUntouched()
+        && request.resource.data.get('calibrationLocation', '') == resource.data.get('calibrationLocation', '')
         && (
           resource.data.get('instrumentId', null) == null ||
           get(/databases/$(database)/documents/instruments/$(resource.data.instrumentId)).data.status != 'Entregue'

@@ -23,7 +23,7 @@ import {
   QueryDocumentSnapshot
 , runTransaction, writeBatch } from "firebase/firestore";
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Client, Instrument, InstrumentType, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan } from '../types';
+import { Client, Instrument, InstrumentType, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan, CALIBRATION_LOCATION_FIELD, CALIBRATION_LOCATION_LABORATORY, EnvironmentalConditionStatus, RegistrationEvidenceType, evaluateEnvironmentalCompliance, isFieldCalibrationModality, parseOptionalFiniteNumber } from '../types';
 import { generateAuthKey } from '../utils/authKey';
 import { trackFirebaseOp } from './firebaseTelemetry';
 import { readPortalFastCache, writePortalFastCache, DEFAULT_FAST_CACHE_MAX_AGE_MS } from './portalFastCache';
@@ -1653,8 +1653,14 @@ export async function saveCalibrationDoc(data: {
   referenceStandards?: ReferenceStandard[];
   standardRangeValidation?: CalibrationStandardValidation;
   standardRangeValidationRequired?: boolean;
-  temperature?: number;
-  humidity?: number;
+  temperature?: number | string;
+  humidity?: number | string;
+  environmentalConditionStatus?: EnvironmentalConditionStatus;
+  environmentalConditionJustification?: string;
+  environmentalConditionReviewedBy?: string;
+  environmentalConditionReviewedAt?: string;
+  registrationEvidenceType?: RegistrationEvidenceType;
+  registrationEvidenceSource?: string;
   instrumentType?: InstrumentType;
   metrologicalNorm?: string;
   sensorType?: string;
@@ -2031,6 +2037,41 @@ export async function saveCalibrationDoc(data: {
     throw new Error('A data da calibração não pode estar no futuro.');
   }
 
+  const effectiveCalibrationLocation = isFieldCalibrationModality(data.calibrationLocation)
+    ? CALIBRATION_LOCATION_FIELD
+    : CALIBRATION_LOCATION_LABORATORY;
+  const isFieldModality = effectiveCalibrationLocation === CALIBRATION_LOCATION_FIELD;
+
+  const envCompliance = evaluateEnvironmentalCompliance({
+    calibrationLocation: effectiveCalibrationLocation,
+    temperature: data.temperature,
+    humidity: data.humidity,
+    environmentalConditionStatus: isFieldModality ? data.environmentalConditionStatus : 'measured',
+    environmentalConditionJustification: isFieldModality
+      ? data.environmentalConditionJustification
+      : undefined,
+  });
+
+  if (data.approved !== false && !envCompliance.valid) {
+    throw new Error(
+      envCompliance.errorMessage ||
+        'As condições ambientais informadas não atendem aos requisitos do procedimento de calibração.',
+    );
+  }
+
+  const parsedTemperature = parseOptionalFiniteNumber(data.temperature);
+  const parsedHumidity = parseOptionalFiniteNumber(data.humidity);
+  const resolvedEnvironmentalStatus: EnvironmentalConditionStatus = isFieldModality
+    ? data.environmentalConditionStatus ||
+      (parsedTemperature !== undefined || parsedHumidity !== undefined
+        ? 'measured'
+        : 'not_required')
+    : 'measured';
+  const resolvedEnvironmentalJustification =
+    isFieldModality && resolvedEnvironmentalStatus === 'not_required'
+      ? String(data.environmentalConditionJustification || '').trim() || undefined
+      : undefined;
+
   const reportId = 'r_' + Date.now();
   const generatedAuthKey = generateAuthKey();
   const report: CalibrationReport = {
@@ -2082,8 +2123,14 @@ export async function saveCalibrationDoc(data: {
     replacementReason: activeInst.adminCalibrationReplacementPending === true ? activeInst.adminCalibrationReplacementReason : undefined,
     replacementRequestedAt: activeInst.adminCalibrationReplacementPending === true ? activeInst.adminCalibrationReplacementRequestedAt : undefined,
     replacementRequestedByName: activeInst.adminCalibrationReplacementPending === true ? activeInst.adminCalibrationReplacementRequestedByName : undefined,
-    temperature: data.temperature !== undefined ? data.temperature : undefined,
-    humidity: data.humidity !== undefined ? data.humidity : undefined,
+    temperature: parsedTemperature,
+    humidity: parsedHumidity,
+    environmentalConditionStatus: resolvedEnvironmentalStatus,
+    environmentalConditionJustification: resolvedEnvironmentalJustification,
+    environmentalConditionReviewedBy: isFieldModality ? data.environmentalConditionReviewedBy : undefined,
+    environmentalConditionReviewedAt: isFieldModality ? data.environmentalConditionReviewedAt : undefined,
+    registrationEvidenceType: data.registrationEvidenceType || activeInst.registrationEvidenceType,
+    registrationEvidenceSource: data.registrationEvidenceSource || activeInst.registrationEvidenceSource,
     instrumentType: data.instrumentType,
     metrologicalNorm: data.metrologicalNorm,
     sensorType: data.sensorType,
@@ -2144,7 +2191,7 @@ export async function saveCalibrationDoc(data: {
       : undefined,
     unitNegative: data.unitNegative ? String(data.unitNegative).trim() : activeInst.unitNegative,
     isCustomCalibrationRange: data.isCustomCalibrationRange === true ? true : undefined,
-    calibrationLocation: data.calibrationLocation || 'Instalação Permanente do Laboratório Comanins',
+    calibrationLocation: effectiveCalibrationLocation,
     calibrationProcedure: data.calibrationProcedure || undefined,
   };
 
@@ -2173,8 +2220,12 @@ export async function saveCalibrationDoc(data: {
     ...(data.maxBlowdownPercent !== undefined ? { maxBlowdownPercent: data.maxBlowdownPercent } : {}),
     ...(data.regulatorMode ? { regulatorMode: data.regulatorMode } : {}),
     ...(data.regulatorActuation ? { regulatorActuation: data.regulatorActuation } : {}),
-    ...(data.temperature !== undefined ? { temperature: data.temperature } : {}),
-    ...(data.humidity !== undefined ? { humidity: data.humidity } : {}),
+    temperature: parsedTemperature,
+    humidity: parsedHumidity,
+    environmentalConditionStatus: resolvedEnvironmentalStatus,
+    environmentalConditionJustification: resolvedEnvironmentalJustification,
+    environmentalConditionReviewedBy: isFieldModality ? data.environmentalConditionReviewedBy : undefined,
+    environmentalConditionReviewedAt: isFieldModality ? data.environmentalConditionReviewedAt : undefined,
     ...(report.subdivision !== undefined ? { subdivision: report.subdivision } : {}),
     ...(report.unitNegative ? { unitNegative: report.unitNegative } : {}),
     ...(report.calibrationRangeMin !== undefined ? { calibrationRangeMin: report.calibrationRangeMin } : {}),
@@ -2184,6 +2235,15 @@ export async function saveCalibrationDoc(data: {
     ...(report.calibrationLocation ? { calibrationLocation: report.calibrationLocation } : {}),
     ...(report.calibrationProcedure ? { calibrationProcedure: report.calibrationProcedure } : {})
   };
+  if (parsedTemperature === undefined) {
+    delete updatedInst.temperature;
+  }
+  if (parsedHumidity === undefined) {
+    delete updatedInst.humidity;
+  }
+  if (!resolvedEnvironmentalJustification) {
+    delete updatedInst.environmentalConditionJustification;
+  }
 
   const instrumentUpdates = stripUndefinedDeep({
     status: preservedOperationalStatus,
@@ -2205,8 +2265,12 @@ export async function saveCalibrationDoc(data: {
     accuracyClass: data.accuracyClass,
     subdivision: report.subdivision,
     mpe: data.mpe,
-    temperature: data.temperature,
-    humidity: data.humidity,
+    temperature: parsedTemperature,
+    humidity: parsedHumidity,
+    environmentalConditionStatus: resolvedEnvironmentalStatus,
+    environmentalConditionJustification: resolvedEnvironmentalJustification,
+    environmentalConditionReviewedBy: isFieldModality ? data.environmentalConditionReviewedBy : undefined,
+    environmentalConditionReviewedAt: isFieldModality ? data.environmentalConditionReviewedAt : undefined,
     ...(!administrativeReplacement && report.unitNegative ? { unitNegative: report.unitNegative } : {}),
     calibrationRangeMin: report.calibrationRangeMin,
     calibrationRangeMax: report.calibrationRangeMax,
@@ -2217,6 +2281,19 @@ export async function saveCalibrationDoc(data: {
     updatedAt: new Date().toISOString(),
   });
   const cacheableInstrumentUpdates = { ...instrumentUpdates };
+  if (parsedTemperature === undefined) {
+    instrumentUpdates.temperature = deleteField();
+  }
+  if (parsedHumidity === undefined) {
+    instrumentUpdates.humidity = deleteField();
+  }
+  if (!resolvedEnvironmentalJustification) {
+    instrumentUpdates.environmentalConditionJustification = deleteField();
+  }
+  if (!isFieldModality) {
+    instrumentUpdates.environmentalConditionReviewedBy = deleteField();
+    instrumentUpdates.environmentalConditionReviewedAt = deleteField();
+  }
   instrumentUpdates.manualCalibrationDateAllowed = deleteField();
   instrumentUpdates.reissueSuggestedCalibrationDate = deleteField();
   instrumentUpdates.calibrationStartedAt = deleteField();

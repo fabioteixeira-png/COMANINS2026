@@ -225,6 +225,15 @@ import {
   CALIBRATION_LOCATION_LABORATORY,
   CALIBRATION_LOCATION_FIELD,
   CALIBRATION_LOCATION_OPTIONS,
+  EnvironmentalConditionStatus,
+  RegistrationEvidenceType,
+  isFieldCalibrationModality,
+  parseOptionalFiniteNumber,
+  resolveEffectiveCalibrationLocation,
+  getCalibrationModalityRequirements,
+  evaluateEnvironmentalCompliance,
+  evaluateCertificateIssuanceEligibility,
+  formatCertificateEnvironmentalConditions,
   MANOVACUOMETRO_NEGATIVE_UNIT_OPTIONS,
   resolveManovacuometroUnitNegative,
   getManovacuometroVacuumDivisor,
@@ -1821,6 +1830,24 @@ export default function InternalPortal({
     const inst = instruments.find((i: any) => i.id === instId);
     if (!inst) throw new Error("Instrumento não encontrado para emissão do certificado.");
 
+    const activeReport = reports
+      .filter((r: any) => r.instrumentId === instId && !r.isDeleted)
+      .sort((a: any, b: any) => String(b.id || "").localeCompare(String(a.id || "")))[0];
+    const hasActiveRnc = rncReports.some(
+      (r: any) => r.instrumentId === instId && !r.isDeleted,
+    );
+    const eligibility = evaluateCertificateIssuanceEligibility({
+      instrument: inst,
+      report: activeReport,
+      isRncIssued: hasActiveRnc,
+    });
+    if (!eligibility.canIssueCertificate) {
+      throw new Error(
+        eligibility.blockReason ||
+          "Os requisitos técnicos e documentais para emissão do certificado não foram atendidos.",
+      );
+    }
+
     // Equipamentos pertencentes à frota/estoque operacional configurado ficam
     // disponíveis na prateleira após a emissão. Demais clientes seguem o fluxo
     // tradicional de devolução/retirada.
@@ -1840,9 +1867,9 @@ export default function InternalPortal({
       return updated;
     });
 
-    // Generating/updating the intake devolution draft is important, but it must
-    // never make an already valid calibration certificate impossible to view.
-    if (issuedStatus === "Disponível para Retirada") {
+    // Generating/updating the intake devolution draft is important for physical intake items,
+    // but must never block certificate viewing or create orphan drafts for field-only items without intake.
+    if (issuedStatus === "Disponível para Retirada" && inst.numeroDaEntrada) {
       try {
         await ensureIntakeDevolutionDraft(instId);
       } catch (error) {
@@ -2479,6 +2506,12 @@ export default function InternalPortal({
   const [benchErrorMessage, setBenchErrorMessage] = useState<string>("");
   const [benchTemperature, setBenchTemperature] = useState<number | "">("");
   const [benchHumidity, setBenchHumidity] = useState<number | "">("");
+  const [benchEnvironmentalStatus, setBenchEnvironmentalStatus] =
+    useState<EnvironmentalConditionStatus>("measured");
+  const [benchEnvironmentalJustification, setBenchEnvironmentalJustification] =
+    useState<string>("");
+  const [photoRegistrationEvidenceType, setPhotoRegistrationEvidenceType] =
+    useState<RegistrationEvidenceType>("photo");
   const [benchCalibrationDate, setBenchCalibrationDate] = useState<string>(
     currentCalibrationDate,
   );
@@ -4143,10 +4176,17 @@ Status atual: ${e.status}.`,
         const detectedType = detectInstrumentType(inst);
         setSelectedInstrumentType(detectedType);
         setShowAllTypeOptions(false);
+        setBenchErrorMessage("");
+        setBenchTemperature("");
+        setBenchHumidity("");
+        setBenchEnvironmentalStatus("measured");
+        setBenchEnvironmentalJustification("");
         const instClient = clients.find((c) => c.id === inst.clientId);
-        setBenchCalibrationLocation(
-          inst.calibrationLocation || CALIBRATION_LOCATION_LABORATORY,
-        );
+        const initialLocation =
+          inst.calibrationLocation === CALIBRATION_LOCATION_FIELD
+            ? CALIBRATION_LOCATION_FIELD
+            : CALIBRATION_LOCATION_LABORATORY;
+        setBenchCalibrationLocation(initialLocation);
         setBenchCalibrationProcedure(
           resolveCalibrationProcedure({
             instrumentType: detectedType,
@@ -6001,6 +6041,73 @@ Status atual: ${e.status}.`,
     );
   };
 
+  const handleBenchCalibrationLocationChange = (nextLocation: string) => {
+    const normalizedLocation = isFieldCalibrationModality(nextLocation)
+      ? CALIBRATION_LOCATION_FIELD
+      : CALIBRATION_LOCATION_LABORATORY;
+    setBenchCalibrationLocation(normalizedLocation);
+    if (normalizedLocation !== CALIBRATION_LOCATION_FIELD) {
+      // Ao retornar para Laboratório Permanente, limpa qualquer estado de dispensa ambiental de campo
+      setBenchEnvironmentalStatus("measured");
+      setBenchEnvironmentalJustification("");
+    }
+  };
+
+  const handleLinkExistingEvidenceAsRegistration = async (options: {
+    sourceUrl: string;
+    sourcePath?: string;
+    sourceLabel: string;
+    evidenceType: RegistrationEvidenceType;
+  }) => {
+    if (!photoModalInstrument) return;
+    const currentStatus = photoModalInstrument.status as string;
+    const isConcluded =
+      currentStatus === "Calibrado" ||
+      currentStatus === "Aguardando Emissão de Certificado" ||
+      currentStatus === "Disponível para Retirada" ||
+      currentStatus === "Disponível na Prateleira" ||
+      currentStatus === "Entregue" ||
+      currentStatus === "Não Conforme";
+
+    if (isConcluded) {
+      alert(
+        isUserAdmin
+          ? "Para substituir a evidência inicial após a calibração, use Correção Admin e confirme a senha administrativa."
+          : "Após a conclusão da calibração, a evidência de cadastro não pode ser alterada por este perfil.",
+      );
+      return;
+    }
+
+    try {
+      setIsUploadingInstPhoto(true);
+      setPhotoUploadStage("Vinculando evidência existente sem reenvio...");
+      const updatePayload: any = {
+        photoRegistration: options.sourceUrl,
+        ...(options.sourcePath ? { photoRegistrationPath: options.sourcePath } : {}),
+        registrationEvidenceType: options.evidenceType,
+        registrationEvidenceSource: options.sourceLabel,
+      };
+      await saveInstrumentPhotoDoc(photoModalInstrument.id, updatePayload);
+      setPhotoModalInstrument((prev) =>
+        prev
+          ? {
+              ...prev,
+              photoRegistration: options.sourceUrl,
+              ...(options.sourcePath ? { photoRegistrationPath: options.sourcePath } : {}),
+              registrationEvidenceType: options.evidenceType,
+              registrationEvidenceSource: options.sourceLabel,
+            }
+          : null,
+      );
+    } catch (err: any) {
+      console.error("Erro ao vincular evidência existente:", err);
+      alert("Não foi possível vincular a evidência selecionada: " + (err?.message || "Tente novamente."));
+    } finally {
+      setIsUploadingInstPhoto(false);
+      setPhotoUploadStage("");
+    }
+  };
+
   const handleUploadInstrumentPhoto = async (
     e: React.ChangeEvent<HTMLInputElement>,
   ) => {
@@ -6015,6 +6122,18 @@ Status atual: ${e.status}.`,
       e.target.value = "";
       return;
     }
+
+    const activePhotoReport = reports
+      .filter((r: any) => r.instrumentId === photoModalInstrument.id && !r.isDeleted)
+      .sort((a: any, b: any) => String(b.id || "").localeCompare(String(a.id || "")))[0];
+    const activePhotoRnc = rncReports.find(
+      (r: any) => r.instrumentId === photoModalInstrument.id && !r.isDeleted,
+    );
+    const photoModality = getCalibrationModalityRequirements({
+      report: activePhotoReport,
+      instrument: photoModalInstrument,
+      rnc: activePhotoRnc,
+    });
 
     // Constraint: completed calibration registration photo cannot be edited except by admin
     const isConcluded =
@@ -6058,7 +6177,7 @@ Status atual: ${e.status}.`,
       }
 
       let photoAiValidation: any = undefined;
-      if (photoModalType === "calibrated") {
+      if (photoModalType === "calibrated" && photoModality.requiresPostLabPhotoAI) {
         setPhotoUploadStage("Validando foto com IA...");
         const detectedPhotoInstType = detectInstrumentType(photoModalInstrument);
         const isScaleInstrument =
@@ -6135,11 +6254,33 @@ Status atual: ${e.status}.`,
         photoDataUrl,
       );
 
+      const effectiveRegEvidenceType: RegistrationEvidenceType =
+        photoModalType === "registration"
+          ? photoModality.isFieldCalibration
+            ? photoRegistrationEvidenceType
+            : "photo"
+          : (photoModalInstrument.registrationEvidenceType || "photo");
+
       let updatePayload: any = {
         [fieldToUpdate]: uploadedPhoto.url,
         [pathFieldToUpdate]: uploadedPhoto.path,
+        ...(photoModalType === "registration"
+          ? {
+              registrationEvidenceType: effectiveRegEvidenceType,
+              registrationEvidenceSource:
+                effectiveRegEvidenceType === "field_sheet"
+                  ? "upload_ficha_campo"
+                  : "upload_foto_instrumento",
+            }
+          : {}),
         ...(photoModalType === "calibrated" && photoAiValidation
           ? { photoCalibratedAiValidation: photoAiValidation }
+          : {}),
+        ...(photoModalType === "calibrated" && photoModality.isFieldCalibration
+          ? {
+              complementaryFieldPhoto: uploadedPhoto.url,
+              complementaryFieldPhotoPath: uploadedPhoto.path,
+            }
           : {}),
       };
 
@@ -6161,7 +6302,11 @@ Status atual: ${e.status}.`,
 
       setPhotoModalInstrument((prev) =>
         prev
-          ? { ...prev, [fieldToUpdate]: uploadedPhoto.url, [pathFieldToUpdate]: uploadedPhoto.path, status: finalStatus }
+          ? {
+              ...prev,
+              ...updatePayload,
+              status: finalStatus,
+            }
           : null,
       );
     } catch (err: any) {
@@ -6802,19 +6947,49 @@ Status atual: ${e.status}.`,
       }
     }
 
-    if (benchTemperature === "" || benchHumidity === "") {
-      setBenchSubmitting(false);
-      alert("Por favor, informe a temperatura e a umidade do laboratório.");
-      return;
-    }
+    const isFieldBenchModality = isFieldCalibrationModality(benchCalibrationLocation);
+    if (!isFieldBenchModality) {
+      // Laboratório Permanente: bloqueios estritos preservados integralmente (15 a 25 ºC e 30 a 70%)
+      if (benchTemperature === "" || benchHumidity === "") {
+        setBenchSubmitting(false);
+        alert("Por favor, informe a temperatura e a umidade do laboratório.");
+        return;
+      }
 
-    if (benchTemperature < 15 || benchTemperature > 25 || benchHumidity < 30 || benchHumidity > 70) {
-      alert("AVISO: A condição ambiental do laboratório não está atendendo o Procedimento Interno Comanins. Temperatura permitida: 20ºC ± 5ºC. Umidade permitida: 50% ± 20%.");
-      // The prompt says "deverá emitir um alerta". We emit the alert but we shouldn't necessarily block if they acknowledge it, or maybe we do block?
-      // Let's block it so they have to fix it, or we just let it pass after the alert. Let's block it for safety as "não está atendendo".
-      // Actually, standard practice for such validation is to block or require justification. I will block it here.
-      setBenchSubmitting(false);
-      return;
+      const numericLabTemp = Number(benchTemperature);
+      const numericLabHum = Number(benchHumidity);
+      if (
+        !Number.isFinite(numericLabTemp) ||
+        !Number.isFinite(numericLabHum) ||
+        numericLabTemp < 15 ||
+        numericLabTemp > 25 ||
+        numericLabHum < 30 ||
+        numericLabHum > 70
+      ) {
+        alert(
+          "AVISO: A condição ambiental do laboratório não está atendendo o Procedimento Interno Comanins. Temperatura permitida: 20ºC ± 5ºC (15 a 25ºC). Umidade permitida: 50% ± 20% (30 a 70%).",
+        );
+        setBenchSubmitting(false);
+        return;
+      }
+    } else {
+      // Calibração em Campo: validação conforme controle de condição ambiental
+      const fieldEnvCheck = evaluateEnvironmentalCompliance({
+        calibrationLocation: CALIBRATION_LOCATION_FIELD,
+        temperature: benchTemperature,
+        humidity: benchHumidity,
+        environmentalConditionStatus: benchEnvironmentalStatus,
+        environmentalConditionJustification: benchEnvironmentalJustification,
+      });
+      if (!fieldEnvCheck.valid) {
+        setBenchSubmitting(false);
+        setBenchErrorMessage(fieldEnvCheck.errorMessage || "Condição ambiental de campo inválida.");
+        alert(
+          fieldEnvCheck.errorMessage ||
+            "Verifique o preenchimento das condições ambientais de campo.",
+        );
+        return;
+      }
     }
 
     // Step 2: Validate that ALL fields are filled and status is ALL OK (pass = true)
@@ -7416,8 +7591,28 @@ Status atual: ${e.status}.`,
               ? benchDroopLimitPercent
               : undefined,
           observations: benchObs,
-          temperature: benchTemperature as number,
-          humidity: benchHumidity as number,
+          temperature: parseOptionalFiniteNumber(benchTemperature),
+          humidity: parseOptionalFiniteNumber(benchHumidity),
+          environmentalConditionStatus: isFieldCalibrationModality(benchCalibrationLocation)
+            ? benchEnvironmentalStatus
+            : "measured",
+          environmentalConditionJustification:
+            isFieldCalibrationModality(benchCalibrationLocation) &&
+            benchEnvironmentalStatus === "not_required"
+              ? benchEnvironmentalJustification.trim()
+              : undefined,
+          environmentalConditionReviewedBy:
+            isFieldCalibrationModality(benchCalibrationLocation) &&
+            benchEnvironmentalStatus === "not_required"
+              ? benchTechnician || currentUser?.name || "Responsável Técnico"
+              : undefined,
+          environmentalConditionReviewedAt:
+            isFieldCalibrationModality(benchCalibrationLocation) &&
+            benchEnvironmentalStatus === "not_required"
+              ? new Date().toISOString()
+              : undefined,
+          registrationEvidenceType: activeInst?.registrationEvidenceType,
+          registrationEvidenceSource: activeInst?.registrationEvidenceSource,
           curveCount:
             selectedInstrumentType === "psv"
               ? benchSafetyValvePoints.length
@@ -7539,6 +7734,10 @@ Status atual: ${e.status}.`,
           setBenchCalibrationLocation(CALIBRATION_LOCATION_LABORATORY);
           setBenchCalibrationProcedure("PR-001-2017");
           setBenchCalibrationDate(currentCalibrationDate());
+          setBenchTemperature("");
+          setBenchHumidity("");
+          setBenchEnvironmentalStatus("measured");
+          setBenchEnvironmentalJustification("");
           setActiveTab("instruments");
         }, 3000);
       }
@@ -7698,6 +7897,18 @@ Recomenda-se manutenção/diagnóstico, ajuste quando aplicável e posterior rec
       const year = new Date().getFullYear();
       const rncNumber = `RNC-${year}-${String(Date.now()).slice(-4)}`;
 
+      const effectiveRncLocation = isFieldCalibrationModality(benchCalibrationLocation)
+        ? CALIBRATION_LOCATION_FIELD
+        : CALIBRATION_LOCATION_LABORATORY;
+      const effectiveRncProcedure = resolveCalibrationProcedure({
+        instrumentType: selectedInstrumentType,
+        instrument: activeInst,
+        client,
+        explicitProcedure: benchCalibrationProcedure,
+      });
+      const parsedRncTemp = parseOptionalFiniteNumber(benchTemperature);
+      const parsedRncHum = parseOptionalFiniteNumber(benchHumidity);
+
       const newRnc: RncReport = {
         id: "rnc_" + Date.now(),
         rncNumber,
@@ -7716,6 +7927,18 @@ Recomenda-se manutenção/diagnóstico, ajuste quando aplicável e posterior rec
         aiAnalysis,
         status: "Não Conforme",
         certNumber: activeInst?.certificateNumber || activeInst?.coma,
+        calibrationLocation: effectiveRncLocation,
+        calibrationProcedure: effectiveRncProcedure,
+        temperature: parsedRncTemp,
+        humidity: parsedRncHum,
+        environmentalConditionStatus: isFieldCalibrationModality(effectiveRncLocation)
+          ? benchEnvironmentalStatus
+          : "measured",
+        environmentalConditionJustification:
+          isFieldCalibrationModality(effectiveRncLocation) &&
+          benchEnvironmentalStatus === "not_required"
+            ? benchEnvironmentalJustification.trim() || undefined
+            : undefined,
         pointsRecorded:
           selectedInstrumentType === "transmissor"
             ? benchTransmitterPoints
@@ -7762,14 +7985,8 @@ Recomenda-se manutenção/diagnóstico, ajuste quando aplicável e posterior rec
               ? benchUnitNegative || activeInst?.unitNegative || "mmHg"
               : activeInst?.unitNegative,
           isCustomCalibrationRange: isCustomCalibrationRange,
-          calibrationLocation:
-            benchCalibrationLocation || CALIBRATION_LOCATION_LABORATORY,
-          calibrationProcedure: resolveCalibrationProcedure({
-            instrumentType: selectedInstrumentType,
-            instrument: activeInst,
-            client,
-            explicitProcedure: benchCalibrationProcedure,
-          }),
+          calibrationLocation: effectiveRncLocation,
+          calibrationProcedure: effectiveRncProcedure,
           points:
             selectedInstrumentType === "manometro" ||
             selectedInstrumentType === "manovacuometro" ||
@@ -7834,8 +8051,16 @@ Recomenda-se manutenção/diagnóstico, ajuste quando aplicável e posterior rec
               ? benchDroopLimitPercent
               : undefined,
           observations: `RNC EMITIDO (${rncNumber}): ${rncReason}`,
-          temperature: benchTemperature !== "" ? Number(benchTemperature) : undefined,
-          humidity: benchHumidity !== "" ? Number(benchHumidity) : undefined,
+          temperature: parsedRncTemp,
+          humidity: parsedRncHum,
+          environmentalConditionStatus: isFieldCalibrationModality(effectiveRncLocation)
+            ? benchEnvironmentalStatus
+            : "measured",
+          environmentalConditionJustification:
+            isFieldCalibrationModality(effectiveRncLocation) &&
+            benchEnvironmentalStatus === "not_required"
+              ? benchEnvironmentalJustification.trim() || undefined
+              : undefined,
           curveCount:
             selectedInstrumentType === "psv"
               ? benchSafetyValvePoints.length
@@ -7876,6 +8101,8 @@ Recomenda-se manutenção/diagnóstico, ajuste quando aplicável e posterior rec
           rncReason,
           rncAiAnalysis: aiAnalysis,
           rncTechnician: newRnc.technicianName,
+          calibrationLocation: effectiveRncLocation,
+          calibrationProcedure: effectiveRncProcedure,
         });
       }
 
@@ -7934,6 +8161,11 @@ Recomenda-se manutenção/diagnóstico, ajuste quando aplicável e posterior rec
       setBenchStandardA("");
       setBenchStandardB("");
       setBenchStandardC("");
+      setBenchTemperature("");
+      setBenchHumidity("");
+      setBenchEnvironmentalStatus("measured");
+      setBenchEnvironmentalJustification("");
+      setBenchCalibrationLocation(CALIBRATION_LOCATION_LABORATORY);
       setActiveTab("instruments");
 
       setShowRncModal(false);

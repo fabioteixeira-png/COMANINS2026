@@ -34,7 +34,19 @@
         "lastCalibrationDate": { "type": "string" },
         "nextCalibrationDate": { "type": "string" },
         "status": { "type": "string" },
-        "clientId": { "type": "string" }
+        "clientId": { "type": "string" },
+        "calibrationLocation": { "type": "string" },
+        "calibrationProcedure": { "type": "string" },
+        "temperature": { "type": "number" },
+        "humidity": { "type": "number" },
+        "environmentalConditionStatus": { "type": "string", "enum": ["measured", "not_required", "pending_review"] },
+        "environmentalConditionJustification": { "type": "string" },
+        "environmentalConditionReviewedBy": { "type": "string" },
+        "environmentalConditionReviewedAt": { "type": "string" },
+        "registrationEvidenceType": { "type": "string", "enum": ["photo", "field_sheet"] },
+        "registrationEvidenceSource": { "type": "string" },
+        "complementaryFieldPhoto": { "type": "string" },
+        "complementaryFieldPhotoPath": { "type": "string" }
       },
       "required": ["tag", "clientId", "status"]
     },
@@ -51,7 +63,17 @@
         "maxError": { "type": "number" },
         "maxRelativeError": { "type": "number" },
         "approved": { "type": "boolean" },
-        "observations": { "type": "string" }
+        "observations": { "type": "string" },
+        "calibrationLocation": { "type": "string" },
+        "calibrationProcedure": { "type": "string" },
+        "temperature": { "type": "number" },
+        "humidity": { "type": "number" },
+        "environmentalConditionStatus": { "type": "string", "enum": ["measured", "not_required", "pending_review"] },
+        "environmentalConditionJustification": { "type": "string" },
+        "environmentalConditionReviewedBy": { "type": "string" },
+        "environmentalConditionReviewedAt": { "type": "string" },
+        "registrationEvidenceType": { "type": "string", "enum": ["photo", "field_sheet"] },
+        "registrationEvidenceSource": { "type": "string" }
       },
       "required": ["instrumentId", "date"]
     },
