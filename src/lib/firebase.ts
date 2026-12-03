@@ -23,7 +23,7 @@ import {
   QueryDocumentSnapshot
 , runTransaction, writeBatch } from "firebase/firestore";
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Client, Instrument, InstrumentType, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan, CALIBRATION_LOCATION_FIELD, CALIBRATION_LOCATION_LABORATORY, EnvironmentalConditionStatus, RegistrationEvidenceType, evaluateEnvironmentalCompliance, isFieldCalibrationModality, parseOptionalFiniteNumber } from '../types';
+import { Client, Instrument, InstrumentType, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan, CALIBRATION_LOCATION_FIELD, CALIBRATION_LOCATION_LABORATORY, EnvironmentalConditionStatus, RegistrationEvidenceType, evaluateEnvironmentalCompliance, isFieldCalibrationModality, parseOptionalFiniteNumber, evaluateTransmitterCalibrationCurve } from '../types';
 import { generateAuthKey } from '../utils/authKey';
 import { trackFirebaseOp } from './firebaseTelemetry';
 import { readPortalFastCache, writePortalFastCache, DEFAULT_FAST_CACHE_MAX_AGE_MS } from './portalFastCache';
@@ -1698,9 +1698,24 @@ export async function saveCalibrationDoc(data: {
   isCustomCalibrationRange?: boolean;
   calibrationLocation?: string;
   calibrationProcedure?: string;
+  transmitterCycleCount?: number;
+  maxHysteresisPercent?: number;
+  maxRepeatability?: number;
+  maxRepeatabilityPercent?: number;
+  coverageProbabilityPercent?: number;
+  selectedPressureProfileId?: string;
+  selectedElectricalProfileId?: string;
+  pressureChannelConfirmed?: boolean;
 }, activeInst: Instrument): Promise<{ report: CalibrationReport; instrument: Instrument }> {
   let maxError = 0;
   let maxHysteresis = 0;
+  let maxHysteresisPercent: number | undefined = data.maxHysteresisPercent;
+  let maxRepeatability: number | undefined = data.maxRepeatability;
+  let maxRepeatabilityPercent: number | undefined = data.maxRepeatabilityPercent;
+  let resolvedTransmitterCycleCount: number | undefined = data.transmitterCycleCount;
+  let resolvedCoverageProbabilityPercent: number | undefined = data.coverageProbabilityPercent;
+  let resolvedSelectedPressureProfileId: string | undefined = data.selectedPressureProfileId;
+  let resolvedSelectedElectricalProfileId: string | undefined = data.selectedElectricalProfileId;
 
   const administrativeReplacement = activeInst.adminCalibrationReplacementPending === true;
   if (administrativeReplacement) {
@@ -1902,27 +1917,81 @@ export async function saveCalibrationDoc(data: {
   });
   maxHysteresis = Math.max(maxHysteresis, maxRegulatorHysteresis);
 
+  const effMinForSpan =
+    data.calibrationRangeMin !== undefined && !isNaN(Number(data.calibrationRangeMin))
+      ? Number(data.calibrationRangeMin)
+      : Number(activeInst.rangeMin) || 0;
+  const effMaxForSpan =
+    data.calibrationRangeMax !== undefined && !isNaN(Number(data.calibrationRangeMax))
+      ? Number(data.calibrationRangeMax)
+      : Number(activeInst.rangeMax) || 0;
+
   const signalStr = String(data.outputSignal || activeInst.outputSignal || '4 a 20 mA');
-  const signalSpan = signalStr.includes('0 a 10') ? 10.0 : signalStr.includes('1 a 5') ? 4.0 : 16.0;
   const txMpeLimit = Number(data.mpe ?? activeInst.mpe) || 0.5;
-  const processedTransmitterPoints = (data.transmitterPoints || []).map((tp: any) => {
-    const hasAsc = tp.measuredMaAsc !== '' && tp.measuredMaAsc !== undefined && tp.measuredMaAsc !== null;
-    const hasDesc = tp.measuredMaDesc !== '' && tp.measuredMaDesc !== undefined && tp.measuredMaDesc !== null;
-    const a = hasAsc ? Number(tp.measuredMaAsc) : NaN;
-    const d = hasDesc ? Number(tp.measuredMaDesc) : NaN;
-    const valid = [a, d].filter((v) => Number.isFinite(v));
-    const avgMa = valid.length > 0 ? Number((valid.reduce((s, v) => s + v, 0) / valid.length).toFixed(3)) : 0;
-    const expectedMa = Number(tp.expectedMa) || 0;
-    const errMa = valid.length > 0 ? Number((avgMa - expectedMa).toFixed(3)) : 0;
-    const errPercentSpan = valid.length > 0 ? Number(((errMa / signalSpan) * 100).toFixed(2)) : 0;
-    const hysteresisMa = Number.isFinite(a) && Number.isFinite(d) ? Number(Math.abs(a - d).toFixed(3)) : 0;
-    const pass = valid.length >= 2 && Math.abs(errPercentSpan) <= txMpeLimit;
-    if (data.instrumentType === 'transmissor') {
-      maxError = Math.max(maxError, Math.abs(errPercentSpan));
-      maxHysteresis = Math.max(maxHysteresis, hysteresisMa);
+  let processedTransmitterPoints: any[] = [];
+  if (data.instrumentType === 'transmissor') {
+    const configuredCycles =
+      Number(data.transmitterCycleCount) >= 3
+        ? 3
+        : Number(data.transmitterCycleCount) === 1
+          ? 1
+          : 2;
+    const txEval = evaluateTransmitterCalibrationCurve({
+      points: data.transmitterPoints || [],
+      pvMin: effMinForSpan,
+      pvMax: effMaxForSpan,
+      pvUnit: activeInst.unit,
+      outputSignal: signalStr,
+      mpePercent: txMpeLimit,
+      subdivision: data.subdivision ?? activeInst.subdivision,
+      configuredCycleCount: configuredCycles,
+      enforceConfiguredCycles: data.approved !== false,
+      standards: data.referenceStandards || [],
+      selectedPressureProfileId: data.selectedPressureProfileId,
+      selectedElectricalProfileId: data.selectedElectricalProfileId,
+    });
+    if (data.approved !== false && !txEval.allRequiredReadingsFilled) {
+      throw new Error(
+        txEval.missingReadingMessage ||
+          `Existem leituras obrigatórias ausentes nos ${configuredCycles} ciclos configurados do transmissor. Preencha todas as leituras ascendentes e descendentes antes de finalizar.`,
+      );
     }
-    return { ...tp, avgMa, errMa, errPercentSpan, hysteresisMa, pass };
-  });
+    processedTransmitterPoints = txEval.points;
+    maxError = txEval.maxErrorPercentSpan;
+    maxHysteresis = txEval.maxHysteresis;
+    maxHysteresisPercent = txEval.maxHysteresisPercent;
+    maxRepeatability = txEval.maxRepeatability;
+    maxRepeatabilityPercent = txEval.maxRepeatabilityPercent;
+    resolvedTransmitterCycleCount = txEval.executedCycleCount;
+    resolvedCoverageProbabilityPercent = txEval.coverageProbabilityPercent;
+    resolvedSelectedPressureProfileId = txEval.selectedPressureProfile?.id || data.selectedPressureProfileId;
+    resolvedSelectedElectricalProfileId = txEval.selectedElectricalProfile?.id || data.selectedElectricalProfileId;
+    if (txEval.maxExpandedUncertainty > 0) {
+      data.maxExpandedUncertainty = txEval.maxExpandedUncertainty;
+      data.expandedUncertaintyPct = txEval.maxExpandedUncertaintyPercentSpan;
+      data.coverageFactorK = txEval.dominantCoverageFactorK;
+      data.effectiveDegreesOfFreedom =
+        typeof txEval.dominantEffectiveDegreesOfFreedom === 'number'
+          ? txEval.dominantEffectiveDegreesOfFreedom
+          : undefined;
+    }
+  } else {
+    const signalSpan = signalStr.includes('0 a 10') ? 10.0 : signalStr.includes('1 a 5') ? 4.0 : 16.0;
+    processedTransmitterPoints = (data.transmitterPoints || []).map((tp: any) => {
+      const hasAsc = tp.measuredMaAsc !== '' && tp.measuredMaAsc !== undefined && tp.measuredMaAsc !== null;
+      const hasDesc = tp.measuredMaDesc !== '' && tp.measuredMaDesc !== undefined && tp.measuredMaDesc !== null;
+      const a = hasAsc ? Number(tp.measuredMaAsc) : NaN;
+      const d = hasDesc ? Number(tp.measuredMaDesc) : NaN;
+      const valid = [a, d].filter((v) => Number.isFinite(v));
+      const avgMa = valid.length > 0 ? Number((valid.reduce((s, v) => s + v, 0) / valid.length).toFixed(3)) : 0;
+      const expectedMa = Number(tp.expectedMa) || 0;
+      const errMa = valid.length > 0 ? Number((avgMa - expectedMa).toFixed(3)) : 0;
+      const errPercentSpan = valid.length > 0 ? Number(((errMa / signalSpan) * 100).toFixed(2)) : 0;
+      const hysteresisMa = Number.isFinite(a) && Number.isFinite(d) ? Number(Math.abs(a - d).toFixed(3)) : 0;
+      const pass = valid.length >= 2 && Math.abs(errPercentSpan) <= txMpeLimit;
+      return { ...tp, avgMa, errMa, errPercentSpan, hysteresisMa, pass };
+    });
+  }
 
   const switchMpeLimit = Number(data.mpe ?? activeInst.mpe) || 1.0;
   const processedSwitchPoints = (data.switchPoints || []).map((sp: any) => {
@@ -1940,14 +2009,6 @@ export async function saveCalibrationDoc(data: {
     return { ...sp, errSet, deadband, pass };
   });
 
-  const effMinForSpan =
-    data.calibrationRangeMin !== undefined && !isNaN(Number(data.calibrationRangeMin))
-      ? Number(data.calibrationRangeMin)
-      : Number(activeInst.rangeMin) || 0;
-  const effMaxForSpan =
-    data.calibrationRangeMax !== undefined && !isNaN(Number(data.calibrationRangeMax))
-      ? Number(data.calibrationRangeMax)
-      : Number(activeInst.rangeMax) || 0;
   const span = getManovacuometroEffectiveSpan(
     effMinForSpan,
     effMaxForSpan,
@@ -2090,6 +2151,14 @@ export async function saveCalibrationDoc(data: {
     maxError,
     maxRelativeError,
     maxHysteresis,
+    maxHysteresisPercent,
+    maxRepeatability,
+    maxRepeatabilityPercent,
+    transmitterCycleCount: resolvedTransmitterCycleCount,
+    coverageProbabilityPercent: resolvedCoverageProbabilityPercent,
+    selectedPressureProfileId: resolvedSelectedPressureProfileId,
+    selectedElectricalProfileId: resolvedSelectedElectricalProfileId,
+    pressureChannelConfirmed: data.pressureChannelConfirmed,
     maxExpandedUncertainty:
       data.maxExpandedUncertainty !== undefined && !isNaN(Number(data.maxExpandedUncertainty))
         ? Number(data.maxExpandedUncertainty)
@@ -3955,9 +4024,7 @@ export function syncReferenceStandards(callback: (standards: ReferenceStandard[]
 
 export async function addReferenceStandardDoc(data: Omit<ReferenceStandard, 'id'>): Promise<ReferenceStandard> {
   const newId = 'std_' + Date.now();
-  const sanitizedData = Object.fromEntries(
-    Object.entries(data).filter(([, value]) => value !== undefined),
-  ) as Omit<ReferenceStandard, 'id'>;
+  const sanitizedData = stripUndefinedDeep(data) as Omit<ReferenceStandard, 'id'>;
   const item: ReferenceStandard = { ...sanitizedData, id: newId };
   await setDoc(doc(db, 'referenceStandards', newId), item);
   
@@ -3976,8 +4043,9 @@ export async function updateReferenceStandardDoc(id: string, updates: Partial<Re
       firestorePayload[key] = deleteField();
       cacheUpdates[key] = undefined;
     } else {
-      firestorePayload[key] = value;
-      cacheUpdates[key] = value;
+      const cleanedValue = stripUndefinedDeep(value);
+      firestorePayload[key] = cleanedValue;
+      cacheUpdates[key] = cleanedValue;
     }
   }
   await updateDoc(doc(db, 'referenceStandards', id), firestorePayload);

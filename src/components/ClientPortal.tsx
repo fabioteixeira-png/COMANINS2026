@@ -44,6 +44,10 @@ import {
   getManovacuometroEffectiveSpan,
   resolveCalibrationProcedure,
   calculateGumPointUncertainty,
+  evaluateTransmitterCalibrationCurve,
+  isBpc07036Standard,
+  BPC_070_36_PRESSURE_CERT,
+  BPC_070_36_ELECTRICAL_CERT,
 } from '../types';
 import { detectInstrumentType, METROLOGICAL_NORMS_INFO } from './InternalPortal';
 
@@ -1419,11 +1423,17 @@ export default function ClientPortal({
                       <p className="font-bold text-sm uppercase mb-1">7. Equipamentos Auxiliares e Padrões:</p>
                       <div className="pl-4 space-y-0.5 font-mono text-[10px]">
                         {selectedReport?.referenceStandards && selectedReport.referenceStandards.length > 0 ? (
-                          selectedReport.referenceStandards.map((std: any, idx: number) => (
-                            <p key={std.id || idx}>
-                              <span className="font-bold">Padrão {String.fromCharCode(65 + idx)}:</span> {std.identification ? `[${std.identification}] ` : ''}Certificado Nº {std.certificateNumber} - Tipo: {std.instrumentType} - Faixa: {std.range || '—'} - Validade: {formatDateBR(std.expirationDate)} - Lab RBC: {std.rbcLab}
-                            </p>
-                          ))
+                          selectedReport.referenceStandards.map((std: any, idx: number) => {
+                            const isBpc = isBpc07036Standard(std);
+                            const certText = isBpc && clientInstrumentType === 'transmissor'
+                              ? `Certificados Nº ${std.pressureCertificateNumber || BPC_070_36_PRESSURE_CERT} (Pressão${selectedReport?.selectedPressureProfileId ? `/${selectedReport.selectedPressureProfileId}` : ''}) e Nº ${std.electricalCertificateNumber || BPC_070_36_ELECTRICAL_CERT} (Elétrico${selectedReport?.selectedElectricalProfileId ? `/${selectedReport.selectedElectricalProfileId}` : ''})`
+                              : `Certificado Nº ${std.certificateNumber}`;
+                            return (
+                              <p key={std.id || idx}>
+                                <span className="font-bold">Padrão {String.fromCharCode(65 + idx)}:</span> {std.identification ? `[${std.identification}] ` : ''}{certText} - Tipo: {std.instrumentType} - Faixa: {std.range || '—'} - Validade: {formatDateBR(std.expirationDate)} - Lab RBC: {std.rbcLab}
+                              </p>
+                            );
+                          })
                         ) : (
                           <p className="text-slate-500 italic">Padrões de referência rastreados RBC/Inmetro utilizados conforme {calibrationProcedure}.</p>
                         )}
@@ -1531,61 +1541,90 @@ export default function ClientPortal({
                           (() => {
                             const sigStr = String(selectedReport?.outputSignal || inst?.outputSignal || '4 a 20 mA DC (HART)');
                             const sigUnit = sigStr.includes('0 a 10') || sigStr.includes('1 a 5') ? 'V' : 'mA';
-                            const sigSpan = sigStr.includes('0 a 10') ? 10.0 : sigStr.includes('1 a 5') ? 4.0 : 16.0;
                             const sigLabel = sigStr.includes('0 a 10')
                               ? 'Zero = 0,000 V | Span = 10,000 V'
                               : sigStr.includes('1 a 5')
                                 ? 'Zero = 1,000 V | Span = 5,000 V'
                                 : 'Zero = 4,000 mA | Span = 20,000 mA';
-                            const txPoints = Array.isArray(selectedReport?.transmitterPoints) ? selectedReport.transmitterPoints : [];
+                            const rawTxPoints = Array.isArray(selectedReport?.transmitterPoints) ? selectedReport.transmitterPoints : [];
+                            const certTxEval = evaluateTransmitterCalibrationCurve({
+                              points: rawTxPoints,
+                              outputSignal: sigStr,
+                              mpePercent: Number(selectedReport?.mpe ?? inst?.mpe ?? 0.5),
+                              configuredCycleCount: selectedReport?.transmitterCycleCount,
+                              enforceConfiguredCycles: false,
+                              pvUnit: String(inst?.unit || 'bar'),
+                              pvMin: Number(inst?.rangeMin ?? 0),
+                              pvMax: Number(inst?.rangeMax ?? 10),
+                              standards: Array.isArray(selectedReport?.referenceStandards) ? selectedReport.referenceStandards : [],
+                              selectedPressureProfileId: selectedReport?.selectedPressureProfileId,
+                              selectedElectricalProfileId: selectedReport?.selectedElectricalProfileId,
+                            });
+                            const txPoints = certTxEval.points;
+                            const executedCycles = selectedReport?.transmitterCycleCount ?? certTxEval.executedCycleCount;
+                            const maxHyst = selectedReport?.maxHysteresis ?? certTxEval.maxHysteresis;
+                            const maxHystPct = selectedReport?.maxHysteresisPercent ?? certTxEval.maxHysteresisPercent;
+                            const maxRep = selectedReport?.maxRepeatability ?? certTxEval.maxRepeatability;
+                            const maxRepPct = selectedReport?.maxRepeatabilityPercent ?? certTxEval.maxRepeatabilityPercent;
+                            const maxK = selectedReport?.coverageFactorK ?? certTxEval.dominantCoverageFactorK;
+                            const confProb = selectedReport?.coverageProbabilityPercent
+                              ? `${String(selectedReport.coverageProbabilityPercent).replace('.', ',')}%`
+                              : '95,45%';
                             return (
-                              <div className="space-y-3 text-[10px]">
+                              <div className="space-y-2.5 text-[10px]">
                                 <div className="grid grid-cols-2 gap-x-6 gap-y-1 border border-slate-300 p-2">
                                   <p><span className="font-bold">Sinal de Saída:</span> {sigStr}</p>
                                   <p><span className="font-bold">Span Elétrico:</span> {sigLabel}</p>
                                   <p><span className="font-bold">Classe de Exatidão:</span> {selectedReport?.accuracyClass || inst?.accuracyClass || 'Classe 0.5 (Transmissor)'}</p>
                                   <p><span className="font-bold">Erro Máximo Admissível (EMA):</span> ±{selectedReport?.mpe ?? inst?.mpe ?? 0.5}% Span</p>
                                 </div>
-                                <table className="w-full text-center border-collapse text-[10px]">
+                                <table className="w-full text-center border-collapse text-[9.5px]">
                                   <thead>
                                     <tr className="bg-slate-100 font-bold border border-slate-300">
                                       <th className="p-1 border border-slate-300">% Faixa</th>
-                                      <th className="p-1 border border-slate-300">PV Nominal ({inst?.unit})</th>
+                                      <th className="p-1 border border-slate-300">Variável de Processo ({inst?.unit})</th>
                                       <th className="p-1 border border-slate-300">Saída Esperada ({sigUnit})</th>
-                                      <th className="p-1 border border-slate-300">Saída Asc. ({sigUnit})</th>
-                                      <th className="p-1 border border-slate-300">Saída Desc. ({sigUnit})</th>
-                                      <th className="p-1 border border-slate-300">Média ({sigUnit})</th>
-                                      <th className="p-1 border border-slate-300">Erro ({sigUnit})</th>
+                                      <th className="p-1 border border-slate-300">Média Ascendente ({sigUnit})</th>
+                                      <th className="p-1 border border-slate-300">Média Descendente ({sigUnit})</th>
+                                      <th className="p-1 border border-slate-300">Média Geral ({sigUnit})</th>
+                                      <th className="p-1 border border-slate-300">Erro Absoluto ({sigUnit})</th>
                                       <th className="p-1 border border-slate-300">Erro (% Span)</th>
+                                      <th className="p-1 border border-slate-300">Incerteza Expandida U ({sigUnit})</th>
                                       <th className="p-1 border border-slate-300">Resultado</th>
                                     </tr>
                                   </thead>
                                   <tbody>
                                     {txPoints.map((tp: any, idx: number) => {
-                                      const a = Number(tp.measuredMaAsc);
-                                      const d = Number(tp.measuredMaDesc);
-                                      const hasA = tp.measuredMaAsc !== '' && tp.measuredMaAsc !== undefined && Number.isFinite(a);
-                                      const hasD = tp.measuredMaDesc !== '' && tp.measuredMaDesc !== undefined && Number.isFinite(d);
-                                      const avg = tp.avgMa !== undefined ? Number(tp.avgMa) : (hasA && hasD ? (a + d) / 2 : hasA ? a : hasD ? d : 0);
-                                      const err = tp.errMa !== undefined ? Number(tp.errMa) : Number((avg - Number(tp.expectedMa || 0)).toFixed(3));
-                                      const errPct = tp.errPercentSpan !== undefined ? Number(tp.errPercentSpan) : Number(((err / sigSpan) * 100).toFixed(2));
+                                      const hasA = tp.meanAscending !== undefined && Number.isFinite(Number(tp.meanAscending));
+                                      const hasD = tp.meanDescending !== undefined && Number.isFinite(Number(tp.meanDescending));
+                                      const hasM = tp.meanReading !== undefined && Number.isFinite(Number(tp.meanReading));
+                                      const err = tp.errMa !== undefined ? Number(tp.errMa) : 0;
+                                      const errPct = tp.errPercentSpan !== undefined ? Number(tp.errPercentSpan) : 0;
+                                      const expU = tp.expandedUncertainty !== undefined ? Number(tp.expandedUncertainty) : 0;
                                       const pass = tp.pass !== undefined ? tp.pass : Math.abs(errPct) <= Number(selectedReport?.mpe ?? inst?.mpe ?? 0.5);
                                       return (
                                         <tr key={idx}>
                                           <td className="p-1 border border-slate-300 font-bold">{tp.percent}%</td>
                                           <td className="p-1 border border-slate-300 font-bold">{tp.nominalPv} {inst?.unit}</td>
                                           <td className="p-1 border border-slate-300">{Number(tp.expectedMa || 0).toFixed(3)}</td>
-                                          <td className="p-1 border border-slate-300">{hasA ? a.toFixed(3) : '-'}</td>
-                                          <td className="p-1 border border-slate-300">{hasD ? d.toFixed(3) : '-'}</td>
-                                          <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? avg.toFixed(3) : '-'}</td>
-                                          <td className="p-1 border border-slate-300">{hasA || hasD ? `${err > 0 ? '+' : ''}${err.toFixed(3)}` : '-'}</td>
-                                          <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? `${errPct > 0 ? '+' : ''}${errPct.toFixed(2)}%` : '-'}</td>
+                                          <td className="p-1 border border-slate-300">{hasA ? Number(tp.meanAscending).toFixed(3) : '—'}</td>
+                                          <td className="p-1 border border-slate-300">{hasD ? Number(tp.meanDescending).toFixed(3) : '—'}</td>
+                                          <td className="p-1 border border-slate-300 font-bold">{hasM ? Number(tp.meanReading).toFixed(3) : '—'}</td>
+                                          <td className="p-1 border border-slate-300">{hasM ? `${err > 0 ? '+' : ''}${err.toFixed(3)}` : '—'}</td>
+                                          <td className="p-1 border border-slate-300 font-bold">{hasM ? `${errPct > 0 ? '+' : ''}${errPct.toFixed(2)}%` : '—'}</td>
+                                          <td className="p-1 border border-slate-300 font-bold">{hasM && expU > 0 ? `±${expU.toFixed(4)}` : '—'}</td>
                                           <td className="p-1 border border-slate-300 font-bold">{pass === false ? 'NÃO CONFORME' : 'CONFORME'}</td>
                                         </tr>
                                       );
                                     })}
                                   </tbody>
                                 </table>
+                                <div className="border border-slate-300 p-2 bg-slate-50/60 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1 text-[9.5px]">
+                                  <p><span className="font-bold">Ciclos executados:</span> {executedCycles} {executedCycles === 1 ? 'ciclo' : 'ciclos'}</p>
+                                  <p><span className="font-bold">Histerese máxima:</span> {Number(maxHyst || 0).toFixed(4)} {sigUnit} ({Number(maxHystPct || 0).toFixed(2)}% Span)</p>
+                                  <p><span className="font-bold">Repetibilidade máxima:</span> {executedCycles >= 2 ? `${Number(maxRep || 0).toFixed(4)} ${sigUnit} (${Number(maxRepPct || 0).toFixed(2)}% Span)` : 'N/A (1 ciclo)'}</p>
+                                  <p><span className="font-bold">Fator de abrangência:</span> k = {Number(maxK || 2.00).toFixed(2)} ({confProb})</p>
+                                </div>
                               </div>
                             );
                           })()

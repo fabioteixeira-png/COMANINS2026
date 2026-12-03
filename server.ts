@@ -10469,15 +10469,83 @@ app.post("/api/validate-calibration-standards", requireAuth, requireInternalAcco
     const issues: string[] = [];
     const deterministicChecks: string[] = [];
 
+    const requestedPressureProfileId = asLimitedString(req.body?.selectedPressureProfileId, 60);
+    const requestedElectricalProfileId = asLimitedString(req.body?.selectedElectricalProfileId, 60);
+
     for (const { slot, id } of slotEntries) {
       const std = standardsById.get(id)!;
       const label = String(std.identification || std.certificateNumber || id);
-      const rawRange = String(std.range || '').trim();
+      let rawRange = String(std.range || '').trim();
 
-      // First parse the exact range field. If legacy data omitted the unit there,
-      // try the instrument-type text. For classic -760 a 0 vacuum standards, default
-      // to mmHg before falling back to the instrument unit under test.
-      let parsedRange = parseRangeText(rawRange);
+      const identUpper = String(std.identification || '').trim().toUpperCase();
+      const certUpper = String(std.certificateNumber || '').trim().toUpperCase();
+      const isBpc07036 =
+        identUpper === 'BPC-070-36' ||
+        identUpper.includes('BPC-070-36') ||
+        certUpper.includes('R5256.08.26') ||
+        certUpper.includes('R5255.08.26');
+
+      const profiles: Array<Record<string, any>> = Array.isArray(std.metrologicalProfiles) && std.metrologicalProfiles.length > 0
+        ? std.metrologicalProfiles
+        : isBpc07036
+          ? [
+              { id: 'C1', quantity: 'pressure', unit: 'psig', rangeMin: -12, rangeMax: 150, certificateNumber: 'R5256.08.26', expirationDate: '2029-08-16' },
+              { id: 'C2', quantity: 'pressure', unit: 'psig', rangeMin: -12, rangeMax: 1500, certificateNumber: 'R5256.08.26', expirationDate: '2029-08-16' },
+              { id: 'C3', quantity: 'pressure', unit: 'psig', rangeMin: 0, rangeMax: 10000, certificateNumber: 'R5256.08.26', expirationDate: '2029-08-16' },
+              { id: 'mA-measure', quantity: 'current', mode: 'measure', unit: 'mA', rangeMin: -22, rangeMax: 22, certificateNumber: 'R5255.08.26', expirationDate: '2029-08-16' },
+              { id: 'V-measure', quantity: 'voltage', mode: 'measure', unit: 'V', rangeMin: -11, rangeMax: 11, certificateNumber: 'R5255.08.26', expirationDate: '2029-08-16' },
+            ]
+          : [];
+
+      // First parse the exact range field. If the standard has multifunctional metrological profiles
+      // (such as BPC-070-36), resolve the selected or best-matching pressure profile for primaryDomain.
+      let parsedRange: ParsedMeasurementRange | null = null;
+      if (profiles.length > 0 && primaryDomain === 'pressure') {
+        const pressureProfiles = profiles.filter((p) => String(p.quantity || '').toLowerCase() === 'pressure');
+        let chosenProfile = requestedPressureProfileId
+          ? pressureProfiles.find((p) => String(p.id || '').toUpperCase() === requestedPressureProfileId.toUpperCase())
+          : undefined;
+        if (!chosenProfile && pressureProfiles.length > 0) {
+          // Pick the smallest-span pressure profile that covers [requiredPrimaryMin, requiredPrimaryMax]
+          const covering = pressureProfiles
+            .map((p) => {
+              const cMin = toCanonicalValue(Number(p.rangeMin), String(p.unit || 'psi'));
+              const cMax = toCanonicalValue(Number(p.rangeMax), String(p.unit || 'psi'));
+              return { p, cMin, cMax };
+            })
+            .filter((item) =>
+              item.cMin &&
+              item.cMax &&
+              rangeCovers(item.cMin.value, item.cMax.value, requiredPrimaryMin, requiredPrimaryMax),
+            )
+            .sort((a, b) => Math.abs(a.cMax!.value - a.cMin!.value) - Math.abs(b.cMax!.value - b.cMin!.value));
+          chosenProfile = covering[0]?.p || pressureProfiles[pressureProfiles.length - 1];
+        }
+        if (chosenProfile) {
+          const pUnit = canonicalMeasurementUnit(String(chosenProfile.unit || 'psi')) || 'psi';
+          const pMin = Number(chosenProfile.rangeMin);
+          const pMax = Number(chosenProfile.rangeMax);
+          const cMin = toCanonicalValue(pMin, pUnit);
+          const cMax = toCanonicalValue(pMax, pUnit);
+          if (cMin && cMax) {
+            rawRange = `Canal ${chosenProfile.id}: ${pMin} a ${pMax} ${chosenProfile.unit || 'psig'}`;
+            parsedRange = {
+              raw: rawRange,
+              min: pMin,
+              max: pMax,
+              unit: pUnit,
+              domain: 'pressure',
+              canonicalMin: cMin.value,
+              canonicalMax: cMax.value,
+              canonicalUnit: cMin.unit,
+            };
+          }
+        }
+      }
+
+      if (!parsedRange) {
+        parsedRange = parseRangeText(rawRange);
+      }
       if (parsedRange && (!parsedRange.unit || parsedRange.canonicalMin === undefined || parsedRange.canonicalMax === undefined)) {
         const typeUnit = extractMeasurementUnitFromRange(String(std.instrumentType || ''))?.unit || '';
         const isClassicMmHgVacuumRange =
@@ -10520,7 +10588,7 @@ app.post("/api/validate-calibration-standards", requireAuth, requireInternalAcco
       const candidateMax = Number(parsedRange.canonicalMax);
 
       // O Padrão A é sempre a referência primária: ele deve cobrir a faixa principal
-      // do instrumento. Nunca trate o Padrão A como padrão do sinal de saída.
+      // do instrumento. Nunca trate o Padrão A como padrão apenas do sinal de saída.
       if (slot === 'A' && parsedRange.domain !== primaryDomain) {
         const reason = `Padrão A ${label}: a faixa cadastrada (${rawRange}) não é comparável com a grandeza principal do instrumento (${instrument.rangeMin} a ${instrument.rangeMax} ${instrumentUnit}). O Padrão A é a referência primária e deve medir a grandeza principal.`;
         issues.push(reason);
@@ -10548,6 +10616,32 @@ app.post("/api/validate-calibration-standards", requireAuth, requireInternalAcco
         candidateMax,
         canonicalUnit: parsedRange.canonicalUnit || primaryCanonicalUnit,
       });
+
+      // When a multifunctional standard (e.g. BPC-070-36) also includes an electrical measurement
+      // profile matching the transmitter's output signal, register its electrical coverage too.
+      if (hasOutputRange && parsedOutputSignal && profiles.length > 0) {
+        const elecProfiles = profiles.filter(
+          (p) =>
+            String(p.quantity || '').toLowerCase() === parsedOutputSignal.domain &&
+            (!p.mode || String(p.mode).toLowerCase() === 'measure'),
+        );
+        const selectedElec =
+          (requestedElectricalProfileId
+            ? elecProfiles.find((p) => String(p.id || '').toLowerCase() === requestedElectricalProfileId.toLowerCase())
+            : undefined) || elecProfiles[0];
+        if (selectedElec) {
+          const eUnit = canonicalMeasurementUnit(String(selectedElec.unit || (parsedOutputSignal.domain === 'voltage' ? 'V' : 'mA')));
+          const eMin = toCanonicalValue(Number(selectedElec.rangeMin), eUnit);
+          const eMax = toCanonicalValue(Number(selectedElec.rangeMax), eUnit);
+          const outMin = Math.min(Number(parsedOutputSignal.canonicalMin), Number(parsedOutputSignal.canonicalMax));
+          const outMax = Math.max(Number(parsedOutputSignal.canonicalMin), Number(parsedOutputSignal.canonicalMax));
+          if (eMin && eMax && rangeCovers(eMin.value, eMax.value, outMin, outMax)) {
+            deterministicChecks.push(
+              `Padrão multifuncional ${slot} (${label}) cobre também a medição elétrica de saída (${outputSignal}) via perfil ${selectedElec.id} (${selectedElec.rangeMin} a ${selectedElec.rangeMax} ${selectedElec.unit}, Cert. ${selectedElec.certificateNumber || std.electricalCertificateNumber || std.certificateNumber}).`,
+            );
+          }
+        }
+      }
     }
 
     // Separate primary measurement standards from output signal standards

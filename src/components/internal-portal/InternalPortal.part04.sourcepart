@@ -1125,6 +1125,16 @@
                         setStdKFactor("2.00");
                         setStdResolution("");
                         setStdDrift("");
+                        setStdManufacturer("");
+                        setStdModel("");
+                        setStdSerialNumber("");
+                        setStdAccreditation("");
+                        setStdCalibrationDate("");
+                        setStdPressureCertNumber("");
+                        setStdElectricalCertNumber("");
+                        setStdMetrologicalStatus("draft_pending_technical_verification");
+                        setStdMetrologicalProfiles([]);
+                        setActiveStdProfileTab("C1");
                         setShowStandardForm(true);
                       }}
                       className="bg-royal-blue hover:bg-royal-blue-hover text-white font-bold py-2.5 px-4 rounded-xl transition-all flex items-center space-x-2 text-xs shadow-md cursor-pointer active:scale-95"
@@ -1132,6 +1142,189 @@
                       <Plus className="h-4 w-4" />
                       <span>Cadastrar Novo Padrão</span>
                     </button>
+                  </div>
+
+                  {/* PAINEL DE ADEQUAÇÃO METROLÓGICA DO PADRÃO MULTIFUNCIONAL BPC-070-36 */}
+                  <div className="bg-slate-900 text-white p-4 rounded-xl border border-slate-700 space-y-3">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 rounded bg-blue-500/20 border border-blue-400/40 text-blue-200 font-mono font-bold text-[11px]">
+                            TAG: {BPC_070_36_TAG}
+                          </span>
+                          <span className="font-bold text-xs text-white">
+                            Presys PC-507-3-4-C-6-M-9-M (Nº Série: 352.08.26) — Presys — PRYME LAB (CAL 0193)
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                              existingBpc07036Record?.metrologicalDataStatus === "verified"
+                                ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
+                                : "bg-amber-500/20 border-amber-400/40 text-amber-200"
+                            }`}
+                          >
+                            {existingBpc07036Record?.metrologicalDataStatus === "verified"
+                              ? "Conferido e Validado Tecnicamente"
+                              : "Pendente de Conferência Metrológica"}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-300">
+                          Certificado de Pressão:{" "}
+                          <strong className="font-mono text-white">{BPC_070_36_PRESSURE_CERT}</strong>{" "}
+                          (Canais C1: -12 a 150 psig | C2: -12 a 1500 psig | C3: 0 a 10000 psig) • Certificado Elétrico:{" "}
+                          <strong className="font-mono text-white">{BPC_070_36_ELECTRICAL_CERT}</strong>{" "}
+                          (mA-measure, mA-source, V-measure, V-source) • Calibração:{" "}
+                          <strong className="font-mono text-white">17/08/2026</strong> • Validade Interna:{" "}
+                          <strong className="font-mono text-emerald-300">16/08/2029</strong>
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          {existingBpc07036Record
+                            ? `Registro localizado no Firebase (ID preservado: ${existingBpc07036Record.id}). ${
+                                Array.isArray(existingBpc07036Record.metrologicalProfiles) &&
+                                existingBpc07036Record.metrologicalProfiles.length === 7
+                                  ? "Os 7 perfis metrológicos já estão gravados no documento e podem ser editados diretamente pela interface."
+                                  : "Clique no botão ao lado para atualizar incrementalmente o registro existente com os 7 perfis metrológicos extraídos dos certificados."
+                              }`
+                            : "Nenhum registro com TAG BPC-070-36 localizado na lista atual. A confirmação abaixo fará a carga controlada sem duplicidade."}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {existingBpc07036Record && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const effStd = resolveEffectiveStandardWithProfiles(
+                                existingBpc07036Record,
+                              ) as ReferenceStandard;
+                              setEditingStandard(existingBpc07036Record);
+                              setStdCertNumber(
+                                existingBpc07036Record.certificateNumber ||
+                                  `${BPC_070_36_PRESSURE_CERT} / ${BPC_070_36_ELECTRICAL_CERT}`,
+                              );
+                              setStdType(
+                                existingBpc07036Record.instrumentType ||
+                                  "Calibrador Multifuncional de Processo (Pressão e Sinais Elétricos)",
+                              );
+                              setStdValidity(
+                                existingBpc07036Record.expirationDate || BPC_070_36_INTERNAL_VALIDITY,
+                              );
+                              setStdRbcLab(
+                                existingBpc07036Record.rbcLab || "Presys — PRYME LAB (CAL 0193)",
+                              );
+                              setStdIdentification(
+                                existingBpc07036Record.identification || BPC_070_36_TAG,
+                              );
+                              setStdRange(
+                                existingBpc07036Record.range ||
+                                  "C1: -12 a 150 psig | C2: -12 a 1500 psig | C3: 0 a 10000 psig | -22 a 22 mA | -11 a 11 V",
+                              );
+                              setStdExpandedUncertainty(
+                                existingBpc07036Record.expandedUncertainty !== undefined &&
+                                  existingBpc07036Record.expandedUncertainty !== null
+                                  ? String(existingBpc07036Record.expandedUncertainty)
+                                  : "",
+                              );
+                              setStdUncertaintyUnit(
+                                existingBpc07036Record.uncertaintyUnit || "unidade",
+                              );
+                              setStdKFactor(
+                                existingBpc07036Record.kFactor !== undefined &&
+                                  existingBpc07036Record.kFactor !== null
+                                  ? String(existingBpc07036Record.kFactor)
+                                  : "2.00",
+                              );
+                              setStdResolution(
+                                existingBpc07036Record.resolution !== undefined &&
+                                  existingBpc07036Record.resolution !== null
+                                  ? String(existingBpc07036Record.resolution)
+                                  : "",
+                              );
+                              setStdDrift(
+                                existingBpc07036Record.drift !== undefined &&
+                                  existingBpc07036Record.drift !== null
+                                  ? String(existingBpc07036Record.drift)
+                                  : "",
+                              );
+                              setStdManufacturer(effStd.manufacturer || "Presys");
+                              setStdModel(effStd.model || "PC-507-3-4-C-6-M-9-M");
+                              setStdSerialNumber(effStd.serialNumber || "352.08.26");
+                              setStdAccreditation(effStd.accreditation || "CAL 0193");
+                              setStdCalibrationDate(
+                                effStd.calibrationDate || BPC_070_36_CALIBRATION_DATE,
+                              );
+                              setStdPressureCertNumber(
+                                effStd.pressureCertificateNumber || BPC_070_36_PRESSURE_CERT,
+                              );
+                              setStdElectricalCertNumber(
+                                effStd.electricalCertificateNumber || BPC_070_36_ELECTRICAL_CERT,
+                              );
+                              setStdMetrologicalStatus(
+                                effStd.metrologicalDataStatus ||
+                                  "draft_pending_technical_verification",
+                              );
+                              const profs = Array.isArray(effStd.metrologicalProfiles)
+                                ? JSON.parse(JSON.stringify(effStd.metrologicalProfiles))
+                                : [];
+                              setStdMetrologicalProfiles(profs);
+                              setActiveStdProfileTab(profs[0]?.id || "C1");
+                              setShowStandardForm(true);
+                            }}
+                            className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-bold text-xs cursor-pointer transition-colors"
+                          >
+                            Inspecionar / Editar Perfis BPC-070-36
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowBpc07036SyncConfirmModal(true)}
+                          className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer transition-colors shadow"
+                        >
+                          {existingBpc07036Record
+                            ? "Atualizar BPC-070-36 no Firebase (JSON → Firestore)"
+                            : "Carregar BPC-070-36 no Firebase (JSON → Firestore)"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {showBpc07036SyncConfirmModal && (
+                      <div className="bg-slate-800 border border-amber-400/50 rounded-lg p-3.5 space-y-2.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-extrabold text-amber-300 uppercase tracking-wider">
+                              Confirmação Administrativa — Atualização Controlada do Padrão {BPC_070_36_TAG}
+                            </p>
+                            <p className="text-slate-200 mt-1">
+                              {existingBpc07036Record
+                                ? `Esta operação atualizará incrementalmente o cadastro existente da TAG ${BPC_070_36_TAG} (ID Firebase preservado: ${existingBpc07036Record.id}), mantendo todos os vínculos históricos e aplicando a validade interna 16/08/2029 aos certificados ${BPC_070_36_PRESSURE_CERT} e ${BPC_070_36_ELECTRICAL_CERT} e aos 7 perfis metrológicos (C1, C2, C3, mA-measure, mA-source, V-measure, V-source).`
+                                : `Esta operação gravará o cadastro da TAG ${BPC_070_36_TAG} no Firebase com os certificados ${BPC_070_36_PRESSURE_CERT} e ${BPC_070_36_ELECTRICAL_CERT}, validade interna 16/08/2029 e os 7 perfis metrológicos.`}
+                            </p>
+                            <p className="text-amber-200/90 text-[11px] mt-1">
+                              • Situação após importação: Pendente de conferência metrológica (draft_pending_technical_verification). Nenhum cadastro duplicado será criado.
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={bpc07036SyncLoading}
+                            onClick={() => setShowBpc07036SyncConfirmModal(false)}
+                            className="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={bpc07036SyncLoading}
+                            onClick={handleConfirmSyncBpc07036ToFirebase}
+                            className="px-4 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold cursor-pointer"
+                          >
+                            {bpc07036SyncLoading
+                              ? "Gravando no Firebase..."
+                              : "Confirmar Gravação no Firebase"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {stdSuccessMsg && (
@@ -1154,7 +1347,7 @@
                       <div className="flex justify-between items-center border-b border-slate-200 pb-2">
                         <h4 className="font-bold text-slate-900 text-xs uppercase tracking-wider">
                           {editingStandard
-                            ? "Editar Padrão de Referência"
+                            ? `Editar Padrão de Referência (ID: ${editingStandard.id})`
                             : "Cadastrar Novo Padrão de Referência"}
                         </h4>
                         <button
@@ -1224,7 +1417,7 @@
 
                             if (isIdentDuplicate) {
                               setStdErrorMsg(
-                                `A identificação "${stdIdentification}" já está cadastrada para outro padrão de referência.`,
+                                `A identificação "${stdIdentification}" já está cadastrada para outro padrão de referência. Não é permitido duplicar a TAG.`,
                               );
                               return;
                             }
@@ -1266,13 +1459,88 @@
                             return;
                           }
 
-                          const metrologicalPayload = {
+                          const certNumbersList = Array.from(
+                            new Set(
+                              [
+                                stdPressureCertNumber.trim(),
+                                stdElectricalCertNumber.trim(),
+                              ].filter(Boolean),
+                            ),
+                          );
+
+                          const normalizedProfiles: StandardMetrologicalProfile[] | undefined =
+                            Array.isArray(stdMetrologicalProfiles) &&
+                            stdMetrologicalProfiles.length > 0
+                              ? stdMetrologicalProfiles.map((prof) => ({
+                                  ...prof,
+                                  rangeMin: Number(prof.rangeMin) || 0,
+                                  rangeMax: Number(prof.rangeMax) || 0,
+                                  resolution: Number(prof.resolution) || 0,
+                                  expirationDate: prof.expirationDate || stdValidity,
+                                  calibrationDate:
+                                    prof.calibrationDate || stdCalibrationDate || undefined,
+                                  points: Array.isArray(prof.points)
+                                    ? prof.points.map((pt) => ({
+                                        indicated: Number(pt.indicated) || 0,
+                                        reference: Number(pt.reference) || 0,
+                                        correction:
+                                          pt.correction === null ||
+                                          pt.correction === undefined ||
+                                          String(pt.correction) === ""
+                                            ? null
+                                            : Number(pt.correction),
+                                        expandedUncertainty:
+                                          pt.expandedUncertainty === null ||
+                                          pt.expandedUncertainty === undefined ||
+                                          String(pt.expandedUncertainty) === ""
+                                            ? null
+                                            : Number(pt.expandedUncertainty),
+                                        k:
+                                          pt.k === null ||
+                                          pt.k === undefined ||
+                                          String(pt.k) === ""
+                                            ? null
+                                            : Number(pt.k),
+                                        effectiveDegreesOfFreedom:
+                                          pt.effectiveDegreesOfFreedom === "infinite" ||
+                                          pt.degreesOfFreedomInfinite === true
+                                            ? "infinite"
+                                            : pt.effectiveDegreesOfFreedom === null ||
+                                                pt.effectiveDegreesOfFreedom === undefined ||
+                                                String(pt.effectiveDegreesOfFreedom) === ""
+                                              ? null
+                                              : Number(pt.effectiveDegreesOfFreedom),
+                                        degreesOfFreedomInfinite:
+                                          pt.effectiveDegreesOfFreedom === "infinite" ||
+                                          pt.degreesOfFreedomInfinite === true,
+                                      }))
+                                    : [],
+                                }))
+                              : undefined;
+
+                          const metrologicalPayload: Omit<ReferenceStandard, "id"> = {
                             certificateNumber: stdCertNumber,
                             instrumentType: stdType,
                             expirationDate: stdValidity,
                             rbcLab: stdRbcLab,
                             identification: stdIdentification,
                             range: stdRange,
+                            manufacturer: stdManufacturer.trim() || undefined,
+                            model: stdModel.trim() || undefined,
+                            serialNumber: stdSerialNumber.trim() || undefined,
+                            accreditation: stdAccreditation.trim() || undefined,
+                            calibrationDate: stdCalibrationDate.trim() || undefined,
+                            pressureCertificateNumber:
+                              stdPressureCertNumber.trim() || undefined,
+                            electricalCertificateNumber:
+                              stdElectricalCertNumber.trim() || undefined,
+                            certificateNumbers:
+                              certNumbersList.length > 0 ? certNumbersList : undefined,
+                            metrologicalDataStatus:
+                              normalizedProfiles && normalizedProfiles.length > 0
+                                ? stdMetrologicalStatus
+                                : undefined,
+                            metrologicalProfiles: normalizedProfiles,
                             expandedUncertainty:
                               parsedU !== undefined && !isNaN(parsedU) && parsedU > 0
                                 ? parsedU
@@ -1295,6 +1563,7 @@
                               parsedDrift > 0
                                 ? parsedDrift
                                 : undefined,
+                            updatedAt: new Date().toISOString(),
                           };
 
                           if (editingStandard) {
@@ -1303,12 +1572,12 @@
                               metrologicalPayload,
                             );
                             setStdSuccessMsg(
-                              "✓ Padrão de referência atualizado com sucesso!",
+                              "✓ Padrão de referência atualizado com sucesso no Firebase!",
                             );
                           } else {
                             await addReferenceStandardDoc(metrologicalPayload);
                             setStdSuccessMsg(
-                              "✓ Padrão de referência cadastrado com sucesso!",
+                              "✓ Padrão de referência cadastrado com sucesso no Firebase!",
                             );
                           }
 
@@ -1325,6 +1594,14 @@
                           setStdKFactor("2.00");
                           setStdResolution("");
                           setStdDrift("");
+                          setStdManufacturer("");
+                          setStdModel("");
+                          setStdSerialNumber("");
+                          setStdAccreditation("");
+                          setStdCalibrationDate("");
+                          setStdPressureCertNumber("");
+                          setStdElectricalCertNumber("");
+                          setStdMetrologicalProfiles([]);
                           setTimeout(() => setStdSuccessMsg(""), 4000);
                         }}
                         className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs"
@@ -1340,13 +1617,13 @@
                               setStdIdentification(e.target.value)
                             }
                             className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 text-xs focus:ring-1 focus:ring-royal-blue"
-                            placeholder="Ex: P-01, PAD-01, TAG-001"
+                            placeholder="Ex: BPC-070-36, P-01"
                           />
                         </div>
 
                         <div>
                           <label className="block font-bold text-slate-700 mb-1">
-                            Nº do Certificado *
+                            Nº do Certificado Principal / Composto *
                           </label>
                           <input
                             type="text"
@@ -1354,7 +1631,7 @@
                             value={stdCertNumber}
                             onChange={(e) => setStdCertNumber(e.target.value)}
                             className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono text-xs focus:ring-1 focus:ring-royal-blue"
-                            placeholder="Ex: CAL-0149/2026"
+                            placeholder="Ex: R5256.08.26 / R5255.08.26"
                           />
                         </div>
 
@@ -1368,7 +1645,7 @@
                             value={stdType}
                             onChange={(e) => setStdType(e.target.value)}
                             className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 text-xs focus:ring-1 focus:ring-royal-blue"
-                            placeholder="Ex: Multímetro / Transdutor Pressão"
+                            placeholder="Ex: Calibrador Multifuncional / Transdutor"
                           />
                         </div>
 
@@ -1381,7 +1658,7 @@
                             value={stdRange}
                             onChange={(e) => setStdRange(e.target.value)}
                             className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 text-xs focus:ring-1 focus:ring-royal-blue"
-                            placeholder="Ex: 0 a 10 bar / -50 a 300 °C"
+                            placeholder="Ex: 0 a 10 bar / C1, C2, C3"
                           />
                         </div>
 
@@ -1408,13 +1685,99 @@
                             value={stdRbcLab}
                             onChange={(e) => setStdRbcLab(e.target.value)}
                             className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 text-xs focus:ring-1 focus:ring-royal-blue"
-                            placeholder="Ex: TRESCAL / FLUKE / PRESYS"
+                            placeholder="Ex: Presys — PRYME LAB (CAL 0193)"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">
+                            Fabricante
+                          </label>
+                          <input
+                            type="text"
+                            value={stdManufacturer}
+                            onChange={(e) => setStdManufacturer(e.target.value)}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 text-xs"
+                            placeholder="Ex: Presys"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">
+                            Modelo
+                          </label>
+                          <input
+                            type="text"
+                            value={stdModel}
+                            onChange={(e) => setStdModel(e.target.value)}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono text-xs"
+                            placeholder="Ex: PC-507-3-4-C-6-M-9-M"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">
+                            Nº de Série / Acreditação RBC
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={stdSerialNumber}
+                              onChange={(e) => setStdSerialNumber(e.target.value)}
+                              className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-slate-900 font-mono text-xs"
+                              placeholder="Série: 352.08.26"
+                            />
+                            <input
+                              type="text"
+                              value={stdAccreditation}
+                              onChange={(e) => setStdAccreditation(e.target.value)}
+                              className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-2 text-slate-900 font-mono text-xs"
+                              placeholder="CAL 0193"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">
+                            Data de Calibração do Padrão
+                          </label>
+                          <input
+                            type="date"
+                            value={stdCalibrationDate}
+                            onChange={(e) => setStdCalibrationDate(e.target.value)}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono text-xs"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">
+                            Nº Certificado de Pressão (Multifuncional)
+                          </label>
+                          <input
+                            type="text"
+                            value={stdPressureCertNumber}
+                            onChange={(e) => setStdPressureCertNumber(e.target.value)}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono text-xs"
+                            placeholder="Ex: R5256.08.26"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-bold text-slate-700 mb-1">
+                            Nº Certificado Elétrico (Multifuncional)
+                          </label>
+                          <input
+                            type="text"
+                            value={stdElectricalCertNumber}
+                            onChange={(e) => setStdElectricalCertNumber(e.target.value)}
+                            className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono text-xs"
+                            placeholder="Ex: R5255.08.26"
                           />
                         </div>
 
                         <div className="sm:col-span-2 md:col-span-3 border-t border-slate-200 pt-3 mt-1">
                           <p className="font-bold text-slate-800 text-[11px] uppercase tracking-wider mb-2">
-                            Parâmetros Metrológicos do Certificado RBC (Cálculo de Incerteza GUM / NIT-DICLA-021)
+                            Parâmetros Metrológicos Gerais do Certificado RBC (Cálculo de Incerteza GUM / NIT-DICLA-021)
                           </p>
                           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                             <div>
@@ -1496,6 +1859,434 @@
                           </div>
                         </div>
 
+                        {/* EDITOR DE PERFIS METROLÓGICOS MULTIFUNCIONAIS (C1, C2, C3, mA, V) */}
+                        <div className="sm:col-span-2 md:col-span-3 border-t border-slate-200 pt-3 mt-1 space-y-3">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                              <p className="font-bold text-slate-800 text-[11px] uppercase tracking-wider">
+                                Perfis Metrológicos por Canal / Função (Edição Direta no Cadastro de Padrões)
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                Permite editar certificados, validades, resoluções, incertezas expandidas (U), fatores k e graus de liberdade (ν_eff) diretamente pela interface sem alteração de código.
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {stdMetrologicalProfiles.length > 0 && (
+                                <select
+                                  value={stdMetrologicalStatus}
+                                  onChange={(e) =>
+                                    setStdMetrologicalStatus(
+                                      e.target.value as StandardMetrologicalDataStatus,
+                                    )
+                                  }
+                                  className="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-slate-800"
+                                >
+                                  <option value="draft_pending_technical_verification">
+                                    Situação: Pendente de conferência metrológica
+                                  </option>
+                                  <option value="verified">
+                                    Situação: Conferido e validado tecnicamente
+                                  </option>
+                                </select>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const newId = `P-${stdMetrologicalProfiles.length + 1}`;
+                                  const nextProf: StandardMetrologicalProfile = {
+                                    id: newId,
+                                    certificateNumber: stdCertNumber || "",
+                                    quantity: "pressure",
+                                    mode: "measure",
+                                    unit: "psig",
+                                    rangeMin: 0,
+                                    rangeMax: 100,
+                                    resolution: 0.01,
+                                    calibrationDate: stdCalibrationDate || BPC_070_36_CALIBRATION_DATE,
+                                    expirationDate: stdValidity || BPC_070_36_INTERNAL_VALIDITY,
+                                    points: [
+                                      {
+                                        indicated: 0,
+                                        reference: 0,
+                                        correction: 0,
+                                        expandedUncertainty: 0.05,
+                                        k: 2.0,
+                                        effectiveDegreesOfFreedom: "infinite",
+                                        degreesOfFreedomInfinite: true,
+                                      },
+                                    ],
+                                  };
+                                  setStdMetrologicalProfiles((prev) => [...prev, nextProf]);
+                                  setActiveStdProfileTab(newId);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-[11px] cursor-pointer"
+                              >
+                                + Adicionar Perfil
+                              </button>
+                            </div>
+                          </div>
+
+                          {stdMetrologicalProfiles.length > 0 && (
+                            <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-3">
+                              <div className="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2">
+                                {stdMetrologicalProfiles.map((prof) => (
+                                  <button
+                                    key={prof.id}
+                                    type="button"
+                                    onClick={() => setActiveStdProfileTab(prof.id)}
+                                    className={`px-3 py-1.5 rounded-lg font-mono font-bold text-[11px] cursor-pointer transition-colors ${
+                                      activeStdProfileTab === prof.id
+                                        ? "bg-royal-blue text-white shadow-sm"
+                                        : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                                    }`}
+                                  >
+                                    {prof.id} ({prof.rangeMin} a {prof.rangeMax} {prof.unit})
+                                  </button>
+                                ))}
+                              </div>
+
+                              {stdMetrologicalProfiles.map((prof, pIdx) => {
+                                if (prof.id !== activeStdProfileTab) return null;
+                                const updateProfileField = (
+                                  field: keyof StandardMetrologicalProfile,
+                                  val: any,
+                                ) => {
+                                  setStdMetrologicalProfiles((prev) =>
+                                    prev.map((item, i) =>
+                                      i === pIdx ? { ...item, [field]: val } : item,
+                                    ),
+                                  );
+                                };
+                                return (
+                                  <div key={prof.id} className="space-y-3">
+                                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
+                                      <div>
+                                        <label className="block text-[10px] font-bold text-slate-600">
+                                          Canal / ID
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={prof.id}
+                                          onChange={(e) => {
+                                            const v = e.target.value;
+                                            updateProfileField("id", v);
+                                            setActiveStdProfileTab(v);
+                                          }}
+                                          className="w-full border border-slate-300 rounded px-2 py-1 font-mono text-xs"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[10px] font-bold text-slate-600">
+                                          Certificado
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={prof.certificateNumber}
+                                          onChange={(e) =>
+                                            updateProfileField("certificateNumber", e.target.value)
+                                          }
+                                          className="w-full border border-slate-300 rounded px-2 py-1 font-mono text-xs"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[10px] font-bold text-slate-600">
+                                          Grandeza
+                                        </label>
+                                        <select
+                                          value={prof.quantity}
+                                          onChange={(e) =>
+                                            updateProfileField("quantity", e.target.value)
+                                          }
+                                          className="w-full border border-slate-300 rounded px-2 py-1 text-xs"
+                                        >
+                                          <option value="pressure">Pressão</option>
+                                          <option value="current">Corrente (mA)</option>
+                                          <option value="voltage">Tensão (V)</option>
+                                          <option value="temperature">Temperatura</option>
+                                        </select>
+                                      </div>
+                                      <div>
+                                        <label className="block text-[10px] font-bold text-slate-600">
+                                          Unidade
+                                        </label>
+                                        <input
+                                          type="text"
+                                          value={prof.unit}
+                                          onChange={(e) =>
+                                            updateProfileField("unit", e.target.value)
+                                          }
+                                          className="w-full border border-slate-300 rounded px-2 py-1 font-mono text-xs"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[10px] font-bold text-slate-600">
+                                          Faixa Mín / Máx
+                                        </label>
+                                        <div className="flex gap-1">
+                                          <input
+                                            type="number"
+                                            step="any"
+                                            value={prof.rangeMin}
+                                            onChange={(e) =>
+                                              updateProfileField("rangeMin", e.target.value)
+                                            }
+                                            className="w-1/2 border border-slate-300 rounded px-1.5 py-1 font-mono text-xs"
+                                          />
+                                          <input
+                                            type="number"
+                                            step="any"
+                                            value={prof.rangeMax}
+                                            onChange={(e) =>
+                                              updateProfileField("rangeMax", e.target.value)
+                                            }
+                                            className="w-1/2 border border-slate-300 rounded px-1.5 py-1 font-mono text-xs"
+                                          />
+                                        </div>
+                                      </div>
+                                      <div>
+                                        <label className="block text-[10px] font-bold text-slate-600">
+                                          Resolução
+                                        </label>
+                                        <input
+                                          type="number"
+                                          step="any"
+                                          value={prof.resolution}
+                                          onChange={(e) =>
+                                            updateProfileField("resolution", e.target.value)
+                                          }
+                                          className="w-full border border-slate-300 rounded px-2 py-1 font-mono text-xs"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label className="block text-[10px] font-bold text-slate-600">
+                                          Validade do Perfil
+                                        </label>
+                                        <input
+                                          type="date"
+                                          value={prof.expirationDate || stdValidity}
+                                          onChange={(e) =>
+                                            updateProfileField("expirationDate", e.target.value)
+                                          }
+                                          className="w-full border border-slate-300 rounded px-2 py-1 font-mono text-xs"
+                                        />
+                                      </div>
+                                    </div>
+
+                                    <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                                      <table className="w-full text-left text-[11px] border-collapse">
+                                        <thead>
+                                          <tr className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
+                                            <th className="p-2">VI ({prof.unit})</th>
+                                            <th className="p-2">VR / Ref. ({prof.unit})</th>
+                                            <th className="p-2">Correção ({prof.unit})</th>
+                                            <th className="p-2">Incerteza Exp. U ({prof.unit})</th>
+                                            <th className="p-2">Fator k</th>
+                                            <th className="p-2">ν_eff (ou infinite)</th>
+                                            <th className="p-2 text-right">Ação</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-100">
+                                          {(prof.points || []).map((pt, ptIdx) => {
+                                            const updatePoint = (
+                                              field: keyof StandardMetrologicalProfilePoint,
+                                              rawVal: string,
+                                            ) => {
+                                              setStdMetrologicalProfiles((prev) =>
+                                                prev.map((item, i) => {
+                                                  if (i !== pIdx) return item;
+                                                  const nextPts = [...(item.points || [])];
+                                                  const cur = { ...nextPts[ptIdx] };
+                                                  if (field === "effectiveDegreesOfFreedom") {
+                                                    const trimmed = rawVal.trim().toLowerCase();
+                                                    if (trimmed === "infinite" || trimmed === "inf" || trimmed === "∞") {
+                                                      cur.effectiveDegreesOfFreedom = "infinite";
+                                                      cur.degreesOfFreedomInfinite = true;
+                                                    } else if (trimmed === "") {
+                                                      cur.effectiveDegreesOfFreedom = null;
+                                                      cur.degreesOfFreedomInfinite = false;
+                                                    } else {
+                                                      cur.effectiveDegreesOfFreedom = Number(trimmed);
+                                                      cur.degreesOfFreedomInfinite = false;
+                                                    }
+                                                  } else if (
+                                                    field === "expandedUncertainty" ||
+                                                    field === "k" ||
+                                                    field === "correction"
+                                                  ) {
+                                                    cur[field] =
+                                                      rawVal.trim() === ""
+                                                        ? null
+                                                        : (Number(rawVal) as any);
+                                                  } else {
+                                                    (cur as any)[field] = Number(rawVal);
+                                                  }
+                                                  nextPts[ptIdx] = cur;
+                                                  return { ...item, points: nextPts };
+                                                }),
+                                              );
+                                            };
+                                            return (
+                                              <tr key={ptIdx} className="hover:bg-slate-50">
+                                                <td className="p-1.5">
+                                                  <input
+                                                    type="number"
+                                                    step="any"
+                                                    value={pt.indicated ?? ""}
+                                                    onChange={(e) =>
+                                                      updatePoint("indicated", e.target.value)
+                                                    }
+                                                    className="w-24 border border-slate-300 rounded px-1.5 py-1 font-mono"
+                                                  />
+                                                </td>
+                                                <td className="p-1.5">
+                                                  <input
+                                                    type="number"
+                                                    step="any"
+                                                    value={pt.reference ?? ""}
+                                                    onChange={(e) =>
+                                                      updatePoint("reference", e.target.value)
+                                                    }
+                                                    className="w-24 border border-slate-300 rounded px-1.5 py-1 font-mono"
+                                                  />
+                                                </td>
+                                                <td className="p-1.5">
+                                                  <input
+                                                    type="number"
+                                                    step="any"
+                                                    value={pt.correction ?? ""}
+                                                    onChange={(e) =>
+                                                      updatePoint("correction", e.target.value)
+                                                    }
+                                                    placeholder="null"
+                                                    className="w-24 border border-slate-300 rounded px-1.5 py-1 font-mono"
+                                                  />
+                                                </td>
+                                                <td className="p-1.5">
+                                                  <input
+                                                    type="number"
+                                                    step="any"
+                                                    value={pt.expandedUncertainty ?? ""}
+                                                    onChange={(e) =>
+                                                      updatePoint(
+                                                        "expandedUncertainty",
+                                                        e.target.value,
+                                                      )
+                                                    }
+                                                    placeholder="null (usa adj.)"
+                                                    className="w-28 border border-slate-300 rounded px-1.5 py-1 font-mono"
+                                                  />
+                                                </td>
+                                                <td className="p-1.5">
+                                                  <input
+                                                    type="number"
+                                                    step="any"
+                                                    value={pt.k ?? ""}
+                                                    onChange={(e) =>
+                                                      updatePoint("k", e.target.value)
+                                                    }
+                                                    placeholder="null"
+                                                    className="w-20 border border-slate-300 rounded px-1.5 py-1 font-mono"
+                                                  />
+                                                </td>
+                                                <td className="p-1.5">
+                                                  <input
+                                                    type="text"
+                                                    value={
+                                                      pt.effectiveDegreesOfFreedom === null ||
+                                                      pt.effectiveDegreesOfFreedom === undefined
+                                                        ? ""
+                                                        : String(pt.effectiveDegreesOfFreedom)
+                                                    }
+                                                    onChange={(e) =>
+                                                      updatePoint(
+                                                        "effectiveDegreesOfFreedom",
+                                                        e.target.value,
+                                                      )
+                                                    }
+                                                    placeholder="infinite ou nº"
+                                                    className="w-24 border border-slate-300 rounded px-1.5 py-1 font-mono"
+                                                  />
+                                                </td>
+                                                <td className="p-1.5 text-right">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      setStdMetrologicalProfiles((prev) =>
+                                                        prev.map((item, i) =>
+                                                          i === pIdx
+                                                            ? {
+                                                                ...item,
+                                                                points: (item.points || []).filter(
+                                                                  (_, idx) => idx !== ptIdx,
+                                                                ),
+                                                              }
+                                                            : item,
+                                                        ),
+                                                      );
+                                                    }}
+                                                    className="text-rose-600 hover:underline font-bold"
+                                                  >
+                                                    Remover
+                                                  </button>
+                                                </td>
+                                              </tr>
+                                            );
+                                          })}
+                                        </tbody>
+                                      </table>
+                                    </div>
+
+                                    <div className="flex justify-between items-center">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setStdMetrologicalProfiles((prev) =>
+                                            prev.map((item, i) =>
+                                              i === pIdx
+                                                ? {
+                                                    ...item,
+                                                    points: [
+                                                      ...(item.points || []),
+                                                      {
+                                                        indicated: 0,
+                                                        reference: 0,
+                                                        correction: 0,
+                                                        expandedUncertainty: 0.01,
+                                                        k: 2.0,
+                                                        effectiveDegreesOfFreedom: "infinite",
+                                                        degreesOfFreedomInfinite: true,
+                                                      },
+                                                    ],
+                                                  }
+                                                : item,
+                                            ),
+                                          );
+                                        }}
+                                        className="px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-royal-blue font-bold text-[11px] cursor-pointer"
+                                      >
+                                        + Adicionar Ponto ao Perfil {prof.id}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const remaining = stdMetrologicalProfiles.filter(
+                                            (_, i) => i !== pIdx,
+                                          );
+                                          setStdMetrologicalProfiles(remaining);
+                                          setActiveStdProfileTab(remaining[0]?.id || "");
+                                        }}
+                                        className="px-2.5 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] cursor-pointer"
+                                      >
+                                        Remover Perfil {prof.id}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
                         <div className="sm:col-span-2 md:col-span-3 flex justify-end space-x-2 pt-2">
                           <button
                             type="button"
@@ -1511,8 +2302,8 @@
                             <Save className="h-4 w-4" />
                             <span>
                               {editingStandard
-                                ? "Atualizar Padrão"
-                                : "Salvar Padrão"}
+                                ? "Atualizar Padrão no Firebase"
+                                : "Salvar Padrão no Firebase"}
                             </span>
                           </button>
                         </div>
@@ -1529,7 +2320,7 @@
                           <th className="p-3 whitespace-nowrap">Nº Certificado</th>
                           <th className="p-3 whitespace-nowrap">Tipo do Instrumento</th>
                           <th className="p-3 whitespace-nowrap">Faixa (Range)</th>
-                          <th className="p-3 whitespace-nowrap">Incerteza (U / k)</th>
+                          <th className="p-3 whitespace-nowrap">Incerteza (U / k) / Perfis</th>
                           <th className="p-3 whitespace-nowrap">Validade</th>
                           <th className="p-3 whitespace-nowrap">Laboratório RBC</th>
                           <th className="p-3 whitespace-nowrap text-center">Status</th>
@@ -1570,6 +2361,9 @@
                             const isNearExp = expDate
                               ? diffDays >= 0 && diffDays <= 30
                               : false;
+                            const hasProfiles =
+                              Array.isArray(std.metrologicalProfiles) &&
+                              std.metrologicalProfiles.length > 0;
 
                             return (
                               <tr
@@ -1577,10 +2371,27 @@
                                 className="hover:bg-slate-50 transition-colors"
                               >
                                 <td className="p-3 font-semibold text-slate-700">
-                                  {std.identification || "—"}
+                                  <div>{std.identification || "—"}</div>
+                                  {std.model && (
+                                    <div className="text-[10px] font-mono text-slate-500">
+                                      {std.manufacturer ? `${std.manufacturer} ` : ""}
+                                      {std.model}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="p-3 font-mono font-bold text-royal-blue">
-                                  {std.certificateNumber}
+                                  <div>{std.certificateNumber}</div>
+                                  {(std.pressureCertificateNumber ||
+                                    std.electricalCertificateNumber) && (
+                                    <div className="text-[10px] text-slate-500 font-normal">
+                                      {std.pressureCertificateNumber
+                                        ? `P: ${std.pressureCertificateNumber} `
+                                        : ""}
+                                      {std.electricalCertificateNumber
+                                        ? `E: ${std.electricalCertificateNumber}`
+                                        : ""}
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="p-3 font-semibold text-slate-800">
                                   {std.instrumentType}
@@ -1589,9 +2400,31 @@
                                   {std.range || "—"}
                                 </td>
                                 <td className="p-3 font-mono text-slate-700">
-                                  {std.expandedUncertainty !== undefined &&
-                                  std.expandedUncertainty !== null &&
-                                  Number(std.expandedUncertainty) > 0 ? (
+                                  {hasProfiles ? (
+                                    <div className="space-y-1">
+                                      <span className="inline-block px-2 py-0.5 rounded bg-blue-50 text-royal-blue border border-blue-200 font-bold text-[10px]">
+                                        {std.metrologicalProfiles.length} Perfis:{" "}
+                                        {std.metrologicalProfiles
+                                          .map((p: any) => p.id)
+                                          .join(", ")}
+                                      </span>
+                                      <div>
+                                        <span
+                                          className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                            std.metrologicalDataStatus === "verified"
+                                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                              : "bg-amber-50 text-amber-800 border border-amber-200"
+                                          }`}
+                                        >
+                                          {std.metrologicalDataStatus === "verified"
+                                            ? "Conferido tecnicamente"
+                                            : "Pendente conferência metrológica"}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  ) : std.expandedUncertainty !== undefined &&
+                                    std.expandedUncertainty !== null &&
+                                    Number(std.expandedUncertainty) > 0 ? (
                                     <span className="inline-flex flex-col text-[11px]">
                                       <span className="font-bold text-slate-900">
                                         ±{std.expandedUncertainty}
@@ -1645,6 +2478,10 @@
                                     <button
                                       type="button"
                                       onClick={() => {
+                                        const effStd =
+                                          resolveEffectiveStandardWithProfiles(
+                                            std,
+                                          ) as ReferenceStandard;
                                         setEditingStandard(std);
                                         setStdCertNumber(std.certificateNumber);
                                         setStdType(std.instrumentType);
@@ -1681,10 +2518,46 @@
                                             ? String(std.drift)
                                             : "",
                                         );
+                                        setStdManufacturer(
+                                          effStd?.manufacturer || "",
+                                        );
+                                        setStdModel(effStd?.model || "");
+                                        setStdSerialNumber(
+                                          effStd?.serialNumber || "",
+                                        );
+                                        setStdAccreditation(
+                                          effStd?.accreditation || "",
+                                        );
+                                        setStdCalibrationDate(
+                                          effStd?.calibrationDate || "",
+                                        );
+                                        setStdPressureCertNumber(
+                                          effStd?.pressureCertificateNumber || "",
+                                        );
+                                        setStdElectricalCertNumber(
+                                          effStd?.electricalCertificateNumber || "",
+                                        );
+                                        setStdMetrologicalStatus(
+                                          effStd?.metrologicalDataStatus ||
+                                            "draft_pending_technical_verification",
+                                        );
+                                        const profs = Array.isArray(
+                                          effStd?.metrologicalProfiles,
+                                        )
+                                          ? JSON.parse(
+                                              JSON.stringify(
+                                                effStd.metrologicalProfiles,
+                                              ),
+                                            )
+                                          : [];
+                                        setStdMetrologicalProfiles(profs);
+                                        setActiveStdProfileTab(
+                                          profs[0]?.id || "C1",
+                                        );
                                         setShowStandardForm(true);
                                       }}
                                       className="p-1.5 text-slate-600 hover:text-royal-blue hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                                      title="Editar Padrão"
+                                      title="Editar Padrão e Perfis Metrológicos"
                                     >
                                       <Edit className="h-4 w-4" />
                                     </button>

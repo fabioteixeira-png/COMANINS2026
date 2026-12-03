@@ -1,0 +1,613 @@
+{
+  "schemaVersion": 1,
+  "status": "draft_pending_technical_verification",
+  "manufacturer": "Presys",
+  "model": "PC-507-3-4-C-6-M-9-M",
+  "serialNumber": "352.08.26",
+  "suggestedIdentification": "BPC-070-36",
+  "identificationVerified": true,
+  "lab": "Presys - PRYME LAB",
+  "accreditation": "CAL 0193",
+  "calibrationDate": "2026-08-17",
+  "coverageProbabilityPercent": 95.45,
+  "certificateNumbers": [
+    "R5256.08.26",
+    "R5255.08.26"
+  ],
+  "expirationDate": "2029-08-16",
+  "notes": [
+    "TAG BPC-070-36 confirmada pelo usuário; não consta nos certificados originais Presys.",
+    "Validade de controle interno COMANINS: 16/08/2029, adotada para os dois certificados por orientação do usuário; não é data declarada pela Presys.",
+    "Valores null nos pontos de pressão zero indicam ausência de informação, não zero de incerteza.",
+    "Correção = referência menos indicação; nos modos fonte representa diferença saída real menos valor programado.",
+    "Dados não substituem avaliação de deriva, condições de uso, resolução e demais componentes.",
+    "Não há perfil de temperatura nos dois certificados."
+  ],
+  "profiles": [
+    {
+      "id": "C1",
+      "certificateNumber": "R5256.08.26",
+      "sourcePage": 2,
+      "quantity": "pressure",
+      "mode": "measure",
+      "unit": "psig",
+      "rangeMin": -12,
+      "rangeMax": 30,
+      "resolution": 0.0001,
+      "points": [
+        {
+          "indicated": -11.9994,
+          "reference": -12,
+          "expandedUncertainty": 0.0014,
+          "k": 2.01,
+          "effectiveDegreesOfFreedom": 277,
+          "correction": -0.0006,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": -9.0012,
+          "reference": -9,
+          "expandedUncertainty": 0.001,
+          "k": 2.07,
+          "effectiveDegreesOfFreedom": 37.2,
+          "correction": 0.0012,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": -5.9996,
+          "reference": -6,
+          "expandedUncertainty": 0.0007,
+          "k": 2.03,
+          "effectiveDegreesOfFreedom": 83.8,
+          "correction": -0.0004,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": -3.0004,
+          "reference": -3,
+          "expandedUncertainty": 0.0006,
+          "k": 2.75,
+          "effectiveDegreesOfFreedom": 4.56,
+          "correction": 0.0004,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 0.0002,
+          "reference": 0,
+          "expandedUncertainty": null,
+          "k": null,
+          "effectiveDegreesOfFreedom": null,
+          "correction": -0.0002,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 4.9992,
+          "reference": 5,
+          "expandedUncertainty": 0.0006,
+          "k": 2.28,
+          "effectiveDegreesOfFreedom": 10,
+          "correction": 0.0008,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 10,
+          "reference": 10,
+          "expandedUncertainty": 0.0009,
+          "k": 2.01,
+          "effectiveDegreesOfFreedom": 189,
+          "correction": 0,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 15.001,
+          "reference": 15,
+          "expandedUncertainty": 0.0014,
+          "k": 2,
+          "effectiveDegreesOfFreedom": 787,
+          "correction": -0.001,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 19.9991,
+          "reference": 20,
+          "expandedUncertainty": 0.0018,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.0009,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 25.0025,
+          "reference": 25,
+          "expandedUncertainty": 0.0023,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": -0.0025,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 29.9994,
+          "reference": 30,
+          "expandedUncertainty": 0.0024,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.0006,
+          "degreesOfFreedomInfinite": true
+        }
+      ],
+      "calibrationDate": "2026-08-17",
+      "expirationDate": "2029-08-16"
+    },
+    {
+      "id": "C2",
+      "certificateNumber": "R5256.08.26",
+      "sourcePage": 2,
+      "quantity": "pressure",
+      "mode": "measure",
+      "unit": "psig",
+      "rangeMin": 0,
+      "rangeMax": 250,
+      "resolution": 0.001,
+      "points": [
+        {
+          "indicated": -0.004,
+          "reference": 0,
+          "expandedUncertainty": null,
+          "k": null,
+          "effectiveDegreesOfFreedom": null,
+          "correction": 0.004,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 24.981,
+          "reference": 25,
+          "expandedUncertainty": 0.017,
+          "k": 3.26,
+          "effectiveDegreesOfFreedom": 3.12,
+          "correction": 0.019,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 49.979,
+          "reference": 50,
+          "expandedUncertainty": 0.021,
+          "k": 3.19,
+          "effectiveDegreesOfFreedom": 3.26,
+          "correction": 0.021,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 74.977,
+          "reference": 75,
+          "expandedUncertainty": 0.012,
+          "k": 2.75,
+          "effectiveDegreesOfFreedom": 4.53,
+          "correction": 0.023,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 99.978,
+          "reference": 100,
+          "expandedUncertainty": 0.013,
+          "k": 2.57,
+          "effectiveDegreesOfFreedom": 5.64,
+          "correction": 0.022,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 124.981,
+          "reference": 125,
+          "expandedUncertainty": 0.012,
+          "k": 2.34,
+          "effectiveDegreesOfFreedom": 8.65,
+          "correction": 0.019,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 149.986,
+          "reference": 150,
+          "expandedUncertainty": 0.012,
+          "k": 2.16,
+          "effectiveDegreesOfFreedom": 17.1,
+          "correction": 0.014,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 174.986,
+          "reference": 175,
+          "expandedUncertainty": 0.014,
+          "k": 2.2,
+          "effectiveDegreesOfFreedom": 14.2,
+          "correction": 0.014,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 199.993,
+          "reference": 200,
+          "expandedUncertainty": 0.016,
+          "k": 2.04,
+          "effectiveDegreesOfFreedom": 65.8,
+          "correction": 0.007,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 224.99,
+          "reference": 225,
+          "expandedUncertainty": 0.018,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.01,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 249.992,
+          "reference": 250,
+          "expandedUncertainty": 0.02,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.008,
+          "degreesOfFreedomInfinite": true
+        }
+      ],
+      "calibrationDate": "2026-08-17",
+      "expirationDate": "2029-08-16"
+    },
+    {
+      "id": "C3",
+      "certificateNumber": "R5256.08.26",
+      "sourcePage": 3,
+      "quantity": "pressure",
+      "mode": "measure",
+      "unit": "psig",
+      "rangeMin": 0,
+      "rangeMax": 3000,
+      "resolution": 0.01,
+      "points": [
+        {
+          "indicated": 0.05,
+          "reference": 0,
+          "expandedUncertainty": null,
+          "k": null,
+          "effectiveDegreesOfFreedom": null,
+          "correction": -0.05,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 300.06,
+          "reference": 300,
+          "expandedUncertainty": 0.05,
+          "k": 2,
+          "effectiveDegreesOfFreedom": 777,
+          "correction": -0.06,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 600.02,
+          "reference": 600,
+          "expandedUncertainty": 0.1,
+          "k": 2.02,
+          "effectiveDegreesOfFreedom": 171,
+          "correction": -0.02,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 900.02,
+          "reference": 900,
+          "expandedUncertainty": 0.15,
+          "k": 2,
+          "effectiveDegreesOfFreedom": 731,
+          "correction": -0.02,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 1200,
+          "reference": 1200,
+          "expandedUncertainty": 0.2,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 1500.01,
+          "reference": 1500,
+          "expandedUncertainty": 0.24,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": -0.01,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 1800.02,
+          "reference": 1800,
+          "expandedUncertainty": 0.29,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": -0.02,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 2100.01,
+          "reference": 2100,
+          "expandedUncertainty": 0.34,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": -0.01,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 2400,
+          "reference": 2400,
+          "expandedUncertainty": 0.39,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 2699.94,
+          "reference": 2700,
+          "expandedUncertainty": 0.44,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.06,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 2999.96,
+          "reference": 3000,
+          "expandedUncertainty": 0.48,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.04,
+          "degreesOfFreedomInfinite": true
+        }
+      ],
+      "calibrationDate": "2026-08-17",
+      "expirationDate": "2029-08-16"
+    },
+    {
+      "id": "mA-measure",
+      "certificateNumber": "R5255.08.26",
+      "sourcePage": 2,
+      "quantity": "current",
+      "mode": "measure",
+      "unit": "mA",
+      "rangeMin": 4,
+      "rangeMax": 20,
+      "resolution": 0.0001,
+      "points": [
+        {
+          "indicated": 4.0001,
+          "reference": 4.00002,
+          "expandedUncertainty": 0.0003,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": -8e-05,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 8,
+          "reference": 8.00003,
+          "expandedUncertainty": 0.0004,
+          "k": 2,
+          "effectiveDegreesOfFreedom": 854,
+          "correction": 3e-05,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 12.0002,
+          "reference": 12.0002,
+          "expandedUncertainty": 0.0017,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.0,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 16.0001,
+          "reference": 16.0002,
+          "expandedUncertainty": 0.0019,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.0001,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 20.0002,
+          "reference": 20.0002,
+          "expandedUncertainty": 0.0021,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.0,
+          "degreesOfFreedomInfinite": true
+        }
+      ],
+      "calibrationDate": "2026-08-17",
+      "expirationDate": "2029-08-16"
+    },
+    {
+      "id": "mA-source",
+      "certificateNumber": "R5255.08.26",
+      "sourcePage": 3,
+      "quantity": "current",
+      "mode": "source",
+      "unit": "mA",
+      "rangeMin": 4,
+      "rangeMax": 20,
+      "resolution": 0.0001,
+      "points": [
+        {
+          "indicated": 4,
+          "reference": 3.99994,
+          "expandedUncertainty": 0.00023,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": -6e-05,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 8,
+          "reference": 7.99999,
+          "expandedUncertainty": 0.00039,
+          "k": 2.02,
+          "effectiveDegreesOfFreedom": 150,
+          "correction": -1e-05,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 12,
+          "reference": 12.0001,
+          "expandedUncertainty": 0.0017,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.0001,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 16,
+          "reference": 16,
+          "expandedUncertainty": 0.0018,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 20,
+          "reference": 19.9999,
+          "expandedUncertainty": 0.002,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": -0.0001,
+          "degreesOfFreedomInfinite": true
+        }
+      ],
+      "calibrationDate": "2026-08-17",
+      "expirationDate": "2029-08-16"
+    },
+    {
+      "id": "V-measure",
+      "certificateNumber": "R5255.08.26",
+      "sourcePage": 2,
+      "quantity": "voltage",
+      "mode": "measure",
+      "unit": "V",
+      "rangeMin": 1,
+      "rangeMax": 10,
+      "resolution": 0.0001,
+      "points": [
+        {
+          "indicated": 1,
+          "reference": 1,
+          "expandedUncertainty": 0.0002,
+          "k": 2.48,
+          "effectiveDegreesOfFreedom": 6.4,
+          "correction": 0,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 3,
+          "reference": 3,
+          "expandedUncertainty": 0.0002,
+          "k": 2.35,
+          "effectiveDegreesOfFreedom": 8.36,
+          "correction": 0,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 4.9999,
+          "reference": 5,
+          "expandedUncertainty": 0.0001,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0.0001,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 6.9999,
+          "reference": 7,
+          "expandedUncertainty": 0.0002,
+          "k": 2.12,
+          "effectiveDegreesOfFreedom": 21.3,
+          "correction": 0.0001,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 9.9998,
+          "reference": 10,
+          "expandedUncertainty": 0.0002,
+          "k": 2.06,
+          "effectiveDegreesOfFreedom": 46.2,
+          "correction": 0.0002,
+          "degreesOfFreedomInfinite": false
+        }
+      ],
+      "calibrationDate": "2026-08-17",
+      "expirationDate": "2029-08-16"
+    },
+    {
+      "id": "V-source",
+      "certificateNumber": "R5255.08.26",
+      "sourcePage": 2,
+      "quantity": "voltage",
+      "mode": "source",
+      "unit": "V",
+      "rangeMin": 1,
+      "rangeMax": 10,
+      "resolution": 0.0001,
+      "points": [
+        {
+          "indicated": 1,
+          "reference": 1,
+          "expandedUncertainty": 2e-05,
+          "k": 2,
+          "effectiveDegreesOfFreedom": "infinite",
+          "correction": 0,
+          "degreesOfFreedomInfinite": true
+        },
+        {
+          "indicated": 3,
+          "reference": 2.99999,
+          "expandedUncertainty": 6e-05,
+          "k": 2.01,
+          "effectiveDegreesOfFreedom": 234,
+          "correction": -1e-05,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 5,
+          "reference": 4.99999,
+          "expandedUncertainty": 8e-05,
+          "k": 2.1,
+          "effectiveDegreesOfFreedom": 28.8,
+          "correction": -1e-05,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 7,
+          "reference": 6.99995,
+          "expandedUncertainty": 0.00015,
+          "k": 2.43,
+          "effectiveDegreesOfFreedom": 7.07,
+          "correction": -5e-05,
+          "degreesOfFreedomInfinite": false
+        },
+        {
+          "indicated": 10,
+          "reference": 9.99994,
+          "expandedUncertainty": 0.00013,
+          "k": 2,
+          "effectiveDegreesOfFreedom": 584,
+          "correction": -6e-05,
+          "degreesOfFreedomInfinite": false
+        }
+      ],
+      "calibrationDate": "2026-08-17",
+      "expirationDate": "2029-08-16"
+    }
+  ],
+  "identification": "BPC-070-36",
+  "identificationSource": "Confirmada pelo usuário responsável pelo cadastro COMANINS em 02/12/2026.",
+  "expirationDateSource": "Validade adotada pela COMANINS, informada no certificado COMA-234418 e confirmada pelo usuário para os dois certificados."
+}

@@ -241,6 +241,22 @@ import {
   getDefaultVacuumLimitForUnit,
   resolveCalibrationProcedure,
   calculateGumPointUncertainty,
+  presysBpc07036Json,
+  StandardMetrologicalProfile,
+  StandardMetrologicalProfilePoint,
+  StandardMetrologicalDataStatus,
+  BPC_070_36_TAG,
+  BPC_070_36_PRESSURE_CERT,
+  BPC_070_36_ELECTRICAL_CERT,
+  BPC_070_36_INTERNAL_VALIDITY,
+  BPC_070_36_CALIBRATION_DATE,
+  isBpc07036Standard,
+  hasMultifunctionalMetrologicalProfiles,
+  resolveEffectiveStandardWithProfiles,
+  suggestPressureProfileForTransmitter,
+  resolveElectricalProfileForSignal,
+  evaluateTransmitterCalibrationCurve,
+  buildBpc07036StandardPayloadFromJson,
 } from "../types";
 import ComaninsLogo from "./ComaninsLogo";
 import EmployeeManagement from "./EmployeeManagement";
@@ -2547,6 +2563,13 @@ export default function InternalPortal({
   const [benchTransmitterPoints, setBenchTransmitterPoints] = useState<any[]>(
     [],
   );
+  const [benchTransmitterCycleCount, setBenchTransmitterCycleCount] = useState<2 | 3>(2);
+  const [benchShowAppliedPvPerCycle, setBenchShowAppliedPvPerCycle] = useState<boolean>(false);
+  const [benchShowUncertaintyBudget, setBenchShowUncertaintyBudget] = useState<boolean>(false);
+  const [benchSelectedPressureProfileId, setBenchSelectedPressureProfileId] = useState<string>("");
+  const [benchSelectedElectricalProfileId, setBenchSelectedElectricalProfileId] = useState<string>("");
+  const [benchPressureChannelConfirmed, setBenchPressureChannelConfirmed] = useState<boolean>(true);
+  const [showInternalCertRawCycles, setShowInternalCertRawCycles] = useState<boolean>(false);
   const [benchSwitchPoints, setBenchSwitchPoints] = useState<any[]>([]);
   const [benchSafetyValvePoints, setBenchSafetyValvePoints] = useState<any[]>([]);
   const [benchPressureRegulatorPoints, setBenchPressureRegulatorPoints] = useState<any[]>([]);
@@ -2776,6 +2799,57 @@ export default function InternalPortal({
     };
   };
 
+  const generateTransmitterPointsForRange = (
+    cMin: number,
+    cMax: number,
+    count: number,
+    signal?: string,
+    existingPoints?: any[],
+  ) => {
+    const minVal = Number(cMin) || 0;
+    const maxVal = Number(cMax) || 0;
+    const span = Math.abs(maxVal - minVal) || 1;
+    const sigCfg = getTransmitterSignalConfig(signal);
+    const ptCount = Number(count) > 1 ? Number(count) : 5;
+    let pcts: number[] = [];
+    if (ptCount === 10) {
+      pcts = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+    } else if (ptCount === 5) {
+      pcts = [0, 25, 50, 75, 100];
+    } else {
+      const step = 100 / Math.max(1, ptCount - 1);
+      for (let i = 0; i < ptCount; i++) {
+        pcts.push(Number((i * step).toFixed(2)));
+      }
+    }
+
+    const prevList = Array.isArray(existingPoints) ? existingPoints : [];
+    return pcts.map((pct, idx) => {
+      const nominalPv = Number((minVal + (span * pct) / 100).toFixed(2));
+      const expectedMa = Number((sigCfg.zero + (sigCfg.span * pct) / 100).toFixed(3));
+      const prevMatch =
+        prevList.find((p) => Number(p?.percent) === Number(pct)) ||
+        (prevList.length === pcts.length ? prevList[idx] : null);
+      return {
+        percent: pct,
+        nominalPv,
+        expectedMa,
+        measuredMaAsc: prevMatch?.measuredMaAsc ?? "",
+        measuredMaDesc: prevMatch?.measuredMaDesc ?? "",
+        measuredMaAsc2: prevMatch?.measuredMaAsc2 ?? "",
+        measuredMaDesc2: prevMatch?.measuredMaDesc2 ?? "",
+        measuredMaAsc3: prevMatch?.measuredMaAsc3 ?? "",
+        measuredMaDesc3: prevMatch?.measuredMaDesc3 ?? "",
+        appliedPvAsc1: prevMatch?.appliedPvAsc1 ?? "",
+        appliedPvDesc1: prevMatch?.appliedPvDesc1 ?? "",
+        appliedPvAsc2: prevMatch?.appliedPvAsc2 ?? "",
+        appliedPvDesc2: prevMatch?.appliedPvDesc2 ?? "",
+        appliedPvAsc3: prevMatch?.appliedPvAsc3 ?? "",
+        appliedPvDesc3: prevMatch?.appliedPvDesc3 ?? "",
+      };
+    });
+  };
+
   const resolveAccuracyAndMpeForType = (
     type: InstrumentType,
     inst: any,
@@ -2950,19 +3024,12 @@ export default function InternalPortal({
     setBenchPoints(pts);
 
     const span = Math.abs(maxVal - minVal) || 1;
-    const sigCfg = getTransmitterSignalConfig(benchOutputSignal);
-    const txPercents = [0, 25, 50, 75, 100];
-    const txPts = txPercents.map((pct) => {
-      const nominalPv = Number((minVal + (span * pct) / 100).toFixed(2));
-      const expectedMa = Number((sigCfg.zero + (sigCfg.span * pct) / 100).toFixed(3));
-      return {
-        percent: pct,
-        nominalPv,
-        expectedMa,
-        measuredMaAsc: "",
-        measuredMaDesc: "",
-      };
-    });
+    const txPts = generateTransmitterPointsForRange(
+      minVal,
+      maxVal,
+      benchPointCount,
+      benchOutputSignal,
+    );
     setBenchTransmitterPoints(txPts);
 
     if (selectedInstrumentType !== "psv" && selectedInstrumentType !== "pcv") {
@@ -3059,8 +3126,72 @@ export default function InternalPortal({
   const [stdKFactor, setStdKFactor] = useState<string>("2.00");
   const [stdResolution, setStdResolution] = useState<string>("");
   const [stdDrift, setStdDrift] = useState<string>("");
+  const [stdManufacturer, setStdManufacturer] = useState<string>("");
+  const [stdModel, setStdModel] = useState<string>("");
+  const [stdSerialNumber, setStdSerialNumber] = useState<string>("");
+  const [stdAccreditation, setStdAccreditation] = useState<string>("");
+  const [stdCalibrationDate, setStdCalibrationDate] = useState<string>("");
+  const [stdPressureCertNumber, setStdPressureCertNumber] = useState<string>("");
+  const [stdElectricalCertNumber, setStdElectricalCertNumber] = useState<string>("");
+  const [stdMetrologicalStatus, setStdMetrologicalStatus] =
+    useState<StandardMetrologicalDataStatus>("draft_pending_technical_verification");
+  const [stdMetrologicalProfiles, setStdMetrologicalProfiles] = useState<
+    StandardMetrologicalProfile[]
+  >([]);
+  const [activeStdProfileTab, setActiveStdProfileTab] = useState<string>("C1");
+  const [showBpc07036SyncConfirmModal, setShowBpc07036SyncConfirmModal] =
+    useState<boolean>(false);
+  const [bpc07036SyncLoading, setBpc07036SyncLoading] = useState<boolean>(false);
   const [stdSuccessMsg, setStdSuccessMsg] = useState<string>("");
   const [stdErrorMsg, setStdErrorMsg] = useState<string>("");
+
+  const existingBpc07036Record = React.useMemo(
+    () =>
+      referenceStandards.find(
+        (std) =>
+          isBpc07036Standard(std) ||
+          String(std.identification || "").trim().toUpperCase() === BPC_070_36_TAG,
+      ) || null,
+    [referenceStandards],
+  );
+
+  const handleConfirmSyncBpc07036ToFirebase = async () => {
+    setBpc07036SyncLoading(true);
+    setStdErrorMsg("");
+    setStdSuccessMsg("");
+    try {
+      const targetExisting = referenceStandards.find(
+        (std) =>
+          isBpc07036Standard(std) ||
+          String(std.identification || "").trim().toUpperCase() === BPC_070_36_TAG,
+      );
+      const payload = buildBpc07036StandardPayloadFromJson(
+        presysBpc07036Json,
+        targetExisting || null,
+      );
+      if (targetExisting) {
+        await updateReferenceStandardDoc(targetExisting.id, payload);
+        setStdSuccessMsg(
+          `✓ Padrão multifuncional ${BPC_070_36_TAG} (ID: ${targetExisting.id}) atualizado incrementalmente no Firebase com os 7 perfis metrológicos (Certificados ${BPC_070_36_PRESSURE_CERT} e ${BPC_070_36_ELECTRICAL_CERT}, validade 16/08/2029, status: Pendente de conferência metrológica).`,
+        );
+      } else {
+        const created = await addReferenceStandardDoc(payload);
+        setStdSuccessMsg(
+          `✓ Padrão multifuncional ${BPC_070_36_TAG} (ID: ${created.id}) carregado no Firebase com os 7 perfis metrológicos (Certificados ${BPC_070_36_PRESSURE_CERT} e ${BPC_070_36_ELECTRICAL_CERT}, validade 16/08/2029, status: Pendente de conferência metrológica).`,
+        );
+      }
+      setShowBpc07036SyncConfirmModal(false);
+      setTimeout(() => setStdSuccessMsg(""), 8000);
+    } catch (err: any) {
+      console.error("Erro ao sincronizar BPC-070-36:", err);
+      setStdErrorMsg(
+        err?.message ||
+          "Não foi possível gravar a atualização do padrão BPC-070-36 no Firebase.",
+      );
+    } finally {
+      setBpc07036SyncLoading(false);
+    }
+  };
 
   // Configuration Section State
   const [configSubTab, setConfigSubTab] = useState<
@@ -4302,21 +4433,16 @@ Status atual: ${e.status}.`,
         const pts = generatePointsForRange(min, max, benchPointCount, detectedType, inst);
         setBenchPoints(pts);
 
-        // 2. Transmissor Points (0%, 25%, 50%, 75%, 100% Span)
-        const sigCfg = getTransmitterSignalConfig(inst.outputSignal || normInfo.defaultSignal);
-        const txPercents = [0, 25, 50, 75, 100];
-        const txPts = txPercents.map((pct) => {
-          const nominalPv = Number((min + (span * pct) / 100).toFixed(2));
-          const expectedMa = Number((sigCfg.zero + (sigCfg.span * pct) / 100).toFixed(3));
-          return {
-            percent: pct,
-            nominalPv,
-            expectedMa,
-            measuredMaAsc: "",
-            measuredMaDesc: "",
-          };
-        });
+        // 2. Transmissor Points (0%, 25%, 50%, 75%, 100% Span ou benchPointCount, 2 ciclos padrão)
+        const txPts = generateTransmitterPointsForRange(
+          min,
+          max,
+          benchPointCount,
+          inst.outputSignal || normInfo.defaultSignal,
+        );
         setBenchTransmitterPoints(txPts);
+        setBenchTransmitterCycleCount(2);
+        setBenchShowAppliedPvPerCycle(false);
 
         // 3. Pressostato & Termostato Repetition Tests (Tests 1 to 5)
         const swPts = [];
@@ -4346,6 +4472,56 @@ Status atual: ${e.status}.`,
       }
     }
   }, [selectedInstId, benchPointCount, activeTab]);
+
+  // Auto-sugestão do canal de pressão (C1, C2 ou C3) e perfil elétrico (mA-measure / V-measure)
+  // quando o padrão multifuncional BPC-070-36 (ou padrão com metrologicalProfiles) é selecionado no Padrão A
+  useEffect(() => {
+    if (selectedInstrumentType !== "transmissor" || !benchStandardA) {
+      return;
+    }
+    const stdA = referenceStandards.find((s) => s.id === benchStandardA);
+    if (!stdA || (!isBpc07036Standard(stdA) && !hasMultifunctionalMetrologicalProfiles(stdA))) {
+      return;
+    }
+    const activeInst = instruments.find((i) => i.id === selectedInstId);
+    const minRaw =
+      benchCalibrationRangeMin !== "" && !isNaN(Number(benchCalibrationRangeMin))
+        ? Number(benchCalibrationRangeMin)
+        : Number(activeInst?.rangeMin) || 0;
+    const maxRaw =
+      benchCalibrationRangeMax !== "" && !isNaN(Number(benchCalibrationRangeMax))
+        ? Number(benchCalibrationRangeMax)
+        : Number(activeInst?.rangeMax) || 0;
+    const suggestion = suggestPressureProfileForTransmitter({
+      standard: stdA,
+      rangeMin: minRaw,
+      rangeMax: maxRaw,
+      pvUnit: activeInst?.unit,
+    });
+    if (suggestion.suggestedProfile) {
+      setBenchSelectedPressureProfileId(suggestion.suggestedProfile.id);
+      setBenchPressureChannelConfirmed(true);
+    } else if (suggestion.selectedProfile && !benchSelectedPressureProfileId) {
+      setBenchSelectedPressureProfileId(suggestion.selectedProfile.id);
+    }
+    const elecProf = resolveElectricalProfileForSignal({
+      standard: stdA,
+      outputSignal: benchOutputSignal || activeInst?.outputSignal,
+      mode: "measure",
+    });
+    if (elecProf) {
+      setBenchSelectedElectricalProfileId(elecProf.id);
+    }
+  }, [
+    benchStandardA,
+    selectedInstId,
+    selectedInstrumentType,
+    benchCalibrationRangeMin,
+    benchCalibrationRangeMax,
+    benchOutputSignal,
+    referenceStandards,
+    instruments,
+  ]);
 
   const getIntakeSummary = (rows: any[]) => {
     if (!rows || rows.length === 0) return "Sem itens";
@@ -7080,35 +7256,57 @@ Status atual: ${e.status}.`,
         }
       }
     } else if (selectedInstrumentType === "transmissor") {
-      const sigCfg = getTransmitterSignalConfig(benchOutputSignal);
       const effectiveTxMpe = benchMpe > 0 ? benchMpe : 0.5;
-      if (!benchTransmitterPoints || benchTransmitterPoints.length === 0) {
+      const minRaw =
+        benchCalibrationRangeMin !== "" && !isNaN(Number(benchCalibrationRangeMin))
+          ? Number(benchCalibrationRangeMin)
+          : Number(activeInst?.rangeMin) || 0;
+      const maxRaw =
+        benchCalibrationRangeMax !== "" && !isNaN(Number(benchCalibrationRangeMax))
+          ? Number(benchCalibrationRangeMax)
+          : Number(activeInst?.rangeMax) || 0;
+      const selectedStdsForValidation = [benchStandardA, benchStandardB, benchStandardC]
+        .filter(Boolean)
+        .map((id) => referenceStandards.find((s) => s.id === id))
+        .filter(Boolean) as ReferenceStandard[];
+
+      const stdAObj = referenceStandards.find((s) => s.id === benchStandardA);
+      if (
+        stdAObj &&
+        (isBpc07036Standard(stdAObj) || hasMultifunctionalMetrologicalProfiles(stdAObj)) &&
+        !benchPressureChannelConfirmed
+      ) {
+        isAllFilled = false;
+        specificValidationErrorMessage =
+          "Confirme o canal de pressão utilizado no padrão multifuncional BPC-070-36 (C1, C2 ou C3) antes de finalizar.";
+      } else if (!benchTransmitterPoints || benchTransmitterPoints.length === 0) {
         isAllFilled = false;
         specificValidationErrorMessage = "Não há pontos de calibração gerados para o transmissor.";
       } else {
-        for (const tp of benchTransmitterPoints) {
-          const a =
-            tp.measuredMaAsc !== "" && tp.measuredMaAsc !== undefined
-              ? Number(tp.measuredMaAsc)
-              : NaN;
-          const d =
-            tp.measuredMaDesc !== "" && tp.measuredMaDesc !== undefined
-              ? Number(tp.measuredMaDesc)
-              : NaN;
-          if (isNaN(a) || isNaN(d)) {
-            isAllFilled = false;
-            specificValidationErrorMessage = `Preencha as leituras de saída Ascendente e Descendente (${sigCfg.unit}) em todos os 5 pontos do transmissor.`;
-            break;
-          }
-          const avgMa = (a + d) / 2;
-          const errMa = Number((avgMa - tp.expectedMa).toFixed(3));
-          const errPercentSpan = Math.abs(
-            Number(((errMa / sigCfg.span) * 100).toFixed(2)),
-          );
-          if (errPercentSpan > effectiveTxMpe) {
-            isAllOk = false;
-            specificValidationErrorMessage = `O ponto ${tp.percent}% Span apresentou erro de ${errPercentSpan.toFixed(2)}% Span, acima do Erro Máximo Admissível (±${effectiveTxMpe}% Span).`;
-          }
+        const txEval = evaluateTransmitterCalibrationCurve({
+          points: benchTransmitterPoints,
+          pvMin: minRaw,
+          pvMax: maxRaw,
+          pvUnit: activeInst?.unit,
+          outputSignal: benchOutputSignal,
+          mpePercent: effectiveTxMpe,
+          subdivision: !isNaN(parsedBenchSubdiv) && parsedBenchSubdiv > 0 ? parsedBenchSubdiv : undefined,
+          configuredCycleCount: benchTransmitterCycleCount,
+          enforceConfiguredCycles: true,
+          standards: selectedStdsForValidation,
+          selectedPressureProfileId: benchSelectedPressureProfileId || undefined,
+          selectedElectricalProfileId: benchSelectedElectricalProfileId || undefined,
+        });
+        if (!txEval.allRequiredReadingsFilled) {
+          isAllFilled = false;
+          specificValidationErrorMessage =
+            txEval.missingReadingMessage ||
+            `Preencha todas as leituras obrigatórias dos ${benchTransmitterCycleCount} ciclos completos (Ascendente e Descendente) em todos os pontos do transmissor.`;
+        } else if (!txEval.allPointsPass) {
+          isAllOk = false;
+          specificValidationErrorMessage =
+            txEval.firstFailureMessage ||
+            `Um ou mais pontos do transmissor apresentaram erro percentual acima do Erro Máximo Admissível (±${effectiveTxMpe}% Span).`;
         }
       }
     } else if (selectedInstrumentType === "psv") {
@@ -7320,6 +7518,14 @@ Status atual: ${e.status}.`,
               ? benchUnitNegative || activeInst?.unitNegative || "mmHg"
               : activeInst?.unitNegative,
           outputSignal: selectedInstrumentType === "transmissor" ? benchOutputSignal : undefined,
+          selectedPressureProfileId:
+            selectedInstrumentType === "transmissor" && benchSelectedPressureProfileId
+              ? benchSelectedPressureProfileId
+              : undefined,
+          selectedElectricalProfileId:
+            selectedInstrumentType === "transmissor" && benchSelectedElectricalProfileId
+              ? benchSelectedElectricalProfileId
+              : undefined,
           standardSlots,
           standardIds,
           calibrationRangeMin: benchCalibrationRangeMin !== "" ? Number(benchCalibrationRangeMin) : undefined,
@@ -7499,6 +7705,43 @@ Status atual: ${e.status}.`,
           );
         }
 
+        let computedTxEval: ReturnType<typeof evaluateTransmitterCalibrationCurve> | null = null;
+        if (
+          selectedInstrumentType === "transmissor" &&
+          benchTransmitterPoints &&
+          benchTransmitterPoints.length > 0
+        ) {
+          const minRaw =
+            benchCalibrationRangeMin !== "" && !isNaN(Number(benchCalibrationRangeMin))
+              ? Number(benchCalibrationRangeMin)
+              : Number(activeInst?.rangeMin) || 0;
+          const maxRaw =
+            benchCalibrationRangeMax !== "" && !isNaN(Number(benchCalibrationRangeMax))
+              ? Number(benchCalibrationRangeMax)
+              : Number(activeInst?.rangeMax) || 0;
+          computedTxEval = evaluateTransmitterCalibrationCurve({
+            points: benchTransmitterPoints,
+            pvMin: minRaw,
+            pvMax: maxRaw,
+            pvUnit: activeInst?.unit,
+            outputSignal: benchOutputSignal,
+            mpePercent: benchMpe > 0 ? benchMpe : 0.5,
+            subdivision: !isNaN(parsedBenchSubdiv) && parsedBenchSubdiv > 0 ? parsedBenchSubdiv : undefined,
+            configuredCycleCount: benchTransmitterCycleCount,
+            enforceConfiguredCycles: true,
+            standards: selectedStandards,
+            selectedPressureProfileId: benchSelectedPressureProfileId || undefined,
+            selectedElectricalProfileId: benchSelectedElectricalProfileId || undefined,
+          });
+          computedMaxExpandedUncertainty = computedTxEval.maxExpandedUncertainty;
+          computedExpandedUncertaintyPct = computedTxEval.maxExpandedUncertaintyPercentSpan;
+          computedCoverageFactorK = computedTxEval.dominantCoverageFactorK;
+          computedEffectiveDegreesOfFreedom =
+            typeof computedTxEval.dominantEffectiveDegreesOfFreedom === "number"
+              ? computedTxEval.dominantEffectiveDegreesOfFreedom
+              : undefined;
+        }
+
         const startInfo =
           calibrationStartTimes[selectedInstId] ||
           (await recordCalibrationStart(selectedInstId));
@@ -7529,6 +7772,22 @@ Status atual: ${e.status}.`,
           expandedUncertaintyPct: computedExpandedUncertaintyPct,
           coverageFactorK: computedCoverageFactorK,
           effectiveDegreesOfFreedom: computedEffectiveDegreesOfFreedom,
+          transmitterCycleCount:
+            selectedInstrumentType === "transmissor" ? benchTransmitterCycleCount : undefined,
+          maxHysteresisPercent: computedTxEval?.maxHysteresisPercent,
+          maxRepeatability: computedTxEval?.maxRepeatability,
+          maxRepeatabilityPercent: computedTxEval?.maxRepeatabilityPercent,
+          coverageProbabilityPercent: computedTxEval?.coverageProbabilityPercent,
+          selectedPressureProfileId:
+            selectedInstrumentType === "transmissor"
+              ? computedTxEval?.selectedPressureProfile?.id || benchSelectedPressureProfileId || undefined
+              : undefined,
+          selectedElectricalProfileId:
+            selectedInstrumentType === "transmissor"
+              ? computedTxEval?.selectedElectricalProfile?.id || benchSelectedElectricalProfileId || undefined
+              : undefined,
+          pressureChannelConfirmed:
+            selectedInstrumentType === "transmissor" ? benchPressureChannelConfirmed : undefined,
           points:
             selectedInstrumentType === "manometro" ||
             selectedInstrumentType === "manovacuometro" ||
@@ -7536,7 +7795,9 @@ Status atual: ${e.status}.`,
               ? normalizedBenchPoints
               : [],
           transmitterPoints:
-            selectedInstrumentType === "transmissor" ? benchTransmitterPoints : [],
+            selectedInstrumentType === "transmissor"
+              ? computedTxEval?.points || benchTransmitterPoints
+              : [],
           switchPoints:
             selectedInstrumentType === "pressostato" ||
             selectedInstrumentType === "termostato"

@@ -579,17 +579,14 @@
                                       }
 
                                       if (t === "transmissor") {
-                                        const sigCfg = getTransmitterSignalConfig(nextSignal);
-                                        const span = Math.abs(effMax - effMin) || 1;
-                                        const txPercents = [0, 25, 50, 75, 100];
                                         setBenchTransmitterPoints(
-                                          txPercents.map((pct, idx) => ({
-                                            percent: pct,
-                                            nominalPv: Number((effMin + (span * pct) / 100).toFixed(2)),
-                                            expectedMa: Number((sigCfg.zero + (sigCfg.span * pct) / 100).toFixed(3)),
-                                            measuredMaAsc: benchTransmitterPoints[idx]?.measuredMaAsc ?? "",
-                                            measuredMaDesc: benchTransmitterPoints[idx]?.measuredMaDesc ?? "",
-                                          })),
+                                          generateTransmitterPointsForRange(
+                                            effMin,
+                                            effMax,
+                                            benchPointCount,
+                                            nextSignal,
+                                            benchTransmitterPoints,
+                                          ),
                                         );
                                       } else if (t === "psv" || t === "pcv") {
                                         setBenchSetPoint(activeInst.setPoint ?? "");
@@ -2223,211 +2220,660 @@
                               </div>
                             )}
 
-                          {/* TABLE RENDER: 2. TRANSMISSOR (IEC 60770 - 4-20 mA / 0-10 VDC / 1-5 VDC) */}
+                          {/* TABLE RENDER: 2. TRANSMISSOR (IEC 60770 - 4-20 mA / 0-10 VDC / 1-5 VDC — 2 ou 3 Ciclos Completos + GUM) */}
                           {selectedInstrumentType === "transmissor" && (() => {
                             const sigCfg = getTransmitterSignalConfig(benchOutputSignal);
                             const effectiveTxMpe = benchMpe > 0 ? benchMpe : 0.5;
-                            let allFilledTx = benchTransmitterPoints.length > 0;
-                            let maxErrPctTx = 0;
-                            let maxHystTx = 0;
+                            const minRaw =
+                              benchCalibrationRangeMin !== "" && !isNaN(Number(benchCalibrationRangeMin))
+                                ? Number(benchCalibrationRangeMin)
+                                : Number(activeInst.rangeMin) || 0;
+                            const maxRaw =
+                              benchCalibrationRangeMax !== "" && !isNaN(Number(benchCalibrationRangeMax))
+                                ? Number(benchCalibrationRangeMax)
+                                : Number(activeInst.rangeMax) || 0;
+                            const rawSubdiv = String(
+                              benchSubdivision !== "" && benchSubdivision !== undefined && benchSubdivision !== null
+                                ? benchSubdivision
+                                : activeInst.subdivision ?? "",
+                            ).replace(",", ".");
+                            const parsedSubdiv = Number(rawSubdiv);
+                            const selectedStdsForLiveEval = [
+                              benchStandardA,
+                              benchStandardB,
+                              benchStandardC,
+                            ]
+                              .filter(Boolean)
+                              .map((id) => referenceStandards.find((s) => s.id === id))
+                              .filter(Boolean) as ReferenceStandard[];
+
+                            const liveTxEval = evaluateTransmitterCalibrationCurve({
+                              points: benchTransmitterPoints,
+                              pvMin: minRaw,
+                              pvMax: maxRaw,
+                              pvUnit: activeInst.unit,
+                              outputSignal: benchOutputSignal,
+                              mpePercent: effectiveTxMpe,
+                              subdivision:
+                                !isNaN(parsedSubdiv) && parsedSubdiv > 0 ? parsedSubdiv : undefined,
+                              configuredCycleCount: benchTransmitterCycleCount,
+                              enforceConfiguredCycles: true,
+                              standards: selectedStdsForLiveEval,
+                              selectedPressureProfileId: benchSelectedPressureProfileId || undefined,
+                              selectedElectricalProfileId: benchSelectedElectricalProfileId || undefined,
+                            });
+
+                            const updateTxField = (
+                              rowIdx: number,
+                              field: string,
+                              val: string,
+                            ) => {
+                              const nextPts = [...benchTransmitterPoints];
+                              nextPts[rowIdx] = {
+                                ...nextPts[rowIdx],
+                                [field]: val,
+                              };
+                              setBenchTransmitterPoints(nextPts);
+                            };
 
                             return (
-                              <div className="space-y-2">
+                              <div className="space-y-3">
+                                {/* Barra de Configuração dos Ciclos e Pontos do Transmissor */}
+                                <div className="bg-purple-50/70 border border-purple-200 rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <div className="flex flex-wrap items-center gap-3">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="font-bold text-purple-950">
+                                        Ciclos de Calibração:
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setBenchTransmitterCycleCount(2)}
+                                        className={`px-2.5 py-1 rounded font-bold text-[11px] cursor-pointer transition-colors ${
+                                          benchTransmitterCycleCount === 2
+                                            ? "bg-purple-700 text-white shadow-sm"
+                                            : "bg-white text-purple-900 border border-purple-300 hover:bg-purple-100"
+                                        }`}
+                                      >
+                                        2 Ciclos Completos (Padrão)
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setBenchTransmitterCycleCount(3)}
+                                        className={`px-2.5 py-1 rounded font-bold text-[11px] cursor-pointer transition-colors ${
+                                          benchTransmitterCycleCount === 3
+                                            ? "bg-purple-700 text-white shadow-sm"
+                                            : "bg-white text-purple-900 border border-purple-300 hover:bg-purple-100"
+                                        }`}
+                                      >
+                                        + 3º Ciclo Adicional
+                                      </button>
+                                    </div>
+
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="font-bold text-purple-950">
+                                        Pontos da Faixa:
+                                      </span>
+                                      <select
+                                        value={benchTransmitterPoints.length || benchPointCount || 5}
+                                        onChange={(e) => {
+                                          const nextCount = Number(e.target.value) || 5;
+                                          setBenchPointCount(nextCount);
+                                          setBenchTransmitterPoints(
+                                            generateTransmitterPointsForRange(
+                                              minRaw,
+                                              maxRaw,
+                                              nextCount,
+                                              benchOutputSignal,
+                                              benchTransmitterPoints,
+                                            ),
+                                          );
+                                        }}
+                                        className="bg-white border border-purple-300 rounded px-2 py-1 text-[11px] font-bold text-purple-950"
+                                      >
+                                        <option value={5}>5 Pontos (0%, 25%, 50%, 75%, 100%)</option>
+                                        <option value={3}>3 Pontos (0%, 50%, 100%)</option>
+                                        <option value={4}>4 Pontos (0%, 33%, 67%, 100%)</option>
+                                        <option value={6}>6 Pontos (0%, 20%, 40%, 60%, 80%, 100%)</option>
+                                        <option value={10}>10 Pontos (0% a 100% — passo 10%)</option>
+                                      </select>
+                                    </div>
+                                  </div>
+
+                                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-purple-900 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={benchShowAppliedPvPerCycle}
+                                      onChange={(e) =>
+                                        setBenchShowAppliedPvPerCycle(e.target.checked)
+                                      }
+                                      className="rounded border-purple-300 text-purple-700 focus:ring-purple-600"
+                                    />
+                                    <span>
+                                      Informar variável efetivamente aplicada por ciclo (quando diferir da PV nominal)
+                                    </span>
+                                  </label>
+                                </div>
+
+                                {/* 1. TABELA SIMPLES DE DIGITAÇÃO DAS LEITURAS (Ciclo 1 e Ciclo 2 + Ciclo 3 opcional) */}
                                 <div className="overflow-x-auto border border-slate-200 rounded-lg">
                                   <table className="w-full text-left text-[11px] border-collapse bg-white">
                                     <thead>
-                                      <tr className="bg-slate-50 text-slate-700 border-b border-slate-200 font-sans">
+                                      <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-sans">
                                         <th className="p-2 text-center border-r border-slate-200">
                                           % Faixa
                                         </th>
                                         <th className="p-2 text-center border-r border-slate-200">
-                                          PV Nominal ({activeInst.unit})
+                                          PV ({activeInst.unit})
                                         </th>
                                         <th className="p-2 text-center border-r border-slate-200">
                                           Saída Esperada ({sigCfg.unit})
                                         </th>
-                                        <th className="p-2 text-center border-r border-slate-200">
-                                          Saída Medida Asc. ({sigCfg.unit})
+                                        <th className="p-2 text-center border-r border-slate-200 bg-purple-50/60 text-purple-950">
+                                          Ascendente 1 ({sigCfg.unit}) *
                                         </th>
-                                        <th className="p-2 text-center border-r border-slate-200">
-                                          Saída Medida Desc. ({sigCfg.unit})
+                                        <th className="p-2 text-center border-r border-slate-200 bg-purple-50/60 text-purple-950">
+                                          Descendente 1 ({sigCfg.unit}) *
                                         </th>
-                                        <th className="p-2 text-center border-r border-slate-200">
-                                          Saída Média ({sigCfg.unit})
+                                        <th className="p-2 text-center border-r border-slate-200 bg-indigo-50/60 text-indigo-950">
+                                          Ascendente 2 ({sigCfg.unit}) *
                                         </th>
-                                        <th className="p-2 text-center border-r border-slate-200">
-                                          Erro Direto ({sigCfg.unit})
+                                        <th className="p-2 text-center border-r border-slate-200 bg-indigo-50/60 text-indigo-950">
+                                          Descendente 2 ({sigCfg.unit}) *
                                         </th>
-                                        <th className="p-2 text-center border-r border-slate-200">
-                                          Erro (% Span)
-                                        </th>
-                                        <th className="p-2 text-center">Status</th>
+                                        {benchTransmitterCycleCount === 3 && (
+                                          <>
+                                            <th className="p-2 text-center border-r border-slate-200 bg-blue-50/60 text-blue-950">
+                                              Ascendente 3 ({sigCfg.unit}) *
+                                            </th>
+                                            <th className="p-2 text-center bg-blue-50/60 text-blue-950">
+                                              Descendente 3 ({sigCfg.unit}) *
+                                            </th>
+                                          </>
+                                        )}
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100 font-mono">
                                       {benchTransmitterPoints.map(
-                                        (tp: any, index: number) => {
-                                          const a1 = Number(tp.measuredMaAsc);
-                                          const d1 = Number(tp.measuredMaDesc);
-                                          const hasAsc =
-                                            tp.measuredMaAsc !== "" &&
-                                            tp.measuredMaAsc !== undefined &&
-                                            Number.isFinite(a1);
-                                          const hasDesc =
-                                            tp.measuredMaDesc !== "" &&
-                                            tp.measuredMaDesc !== undefined &&
-                                            Number.isFinite(d1);
-                                          const hasData = hasAsc || hasDesc;
-                                          if (!hasAsc || !hasDesc) {
-                                            allFilledTx = false;
-                                          }
-
-                                          const avgMa =
-                                            hasAsc && hasDesc
-                                              ? (a1 + d1) / 2
-                                              : hasAsc
-                                                ? a1
-                                                : hasDesc
-                                                  ? d1
-                                                  : 0;
-                                          const errMa = hasData
-                                            ? Number((avgMa - tp.expectedMa).toFixed(3))
-                                            : 0;
-                                          const errPercentSpan = hasData
-                                            ? Number(((errMa / sigCfg.span) * 100).toFixed(2))
-                                            : 0;
-                                          const hyst =
-                                            hasAsc && hasDesc
-                                              ? Math.abs(Number((a1 - d1).toFixed(3)))
-                                              : 0;
-
-                                          if (hasData) {
-                                            if (Math.abs(errPercentSpan) > maxErrPctTx) {
-                                              maxErrPctTx = Math.abs(errPercentSpan);
-                                            }
-                                            if (hyst > maxHystTx) {
-                                              maxHystTx = hyst;
-                                            }
-                                          }
-
-                                          const pass =
-                                            Math.abs(errPercentSpan) <= effectiveTxMpe;
-
-                                          return (
-                                            <tr
-                                              key={index}
-                                              className="hover:bg-slate-50 transition-colors"
-                                            >
+                                        (tp: any, index: number) => (
+                                          <React.Fragment key={index}>
+                                            <tr className="hover:bg-slate-50 transition-colors">
                                               <td className="p-2 text-center border-r border-slate-200 font-bold bg-purple-50 text-purple-900">
                                                 {tp.percent}%
                                               </td>
-                                              <td className="p-2 text-center border-r border-slate-200 font-bold">
+                                              <td className="p-2 text-center border-r border-slate-200 font-bold text-slate-900">
                                                 {tp.nominalPv}
                                               </td>
                                               <td className="p-2 text-center border-r border-slate-200 font-mono font-bold text-slate-600">
                                                 {Number(tp.expectedMa).toFixed(3)}
                                               </td>
-                                              <td className="p-2 border-r border-slate-200 text-center">
+                                              <td className="p-1.5 border-r border-slate-200 text-center">
                                                 <input
                                                   type="number"
                                                   step="any"
-                                                  placeholder={Number(tp.expectedMa).toFixed(3)}
-                                                  value={tp.measuredMaAsc}
-                                                  onChange={(e) => {
-                                                    const newPts = [
-                                                      ...benchTransmitterPoints,
-                                                    ];
-                                                    newPts[index] = {
-                                                      ...newPts[index],
-                                                      measuredMaAsc: e.target.value,
-                                                    };
-                                                    setBenchTransmitterPoints(
-                                                      newPts,
-                                                    );
-                                                  }}
+                                                  placeholder="Leitura Asc. 1"
+                                                  value={tp.measuredMaAsc ?? ""}
+                                                  onChange={(e) =>
+                                                    updateTxField(
+                                                      index,
+                                                      "measuredMaAsc",
+                                                      e.target.value,
+                                                    )
+                                                  }
                                                   className="w-24 bg-white border border-slate-300 rounded px-1.5 py-1 text-slate-900 text-center focus:ring-1 focus:ring-purple-600"
                                                 />
                                               </td>
-                                              <td className="p-2 border-r border-slate-200 text-center">
+                                              <td className="p-1.5 border-r border-slate-200 text-center">
                                                 <input
                                                   type="number"
                                                   step="any"
-                                                  placeholder={Number(tp.expectedMa).toFixed(3)}
-                                                  value={tp.measuredMaDesc}
-                                                  onChange={(e) => {
-                                                    const newPts = [
-                                                      ...benchTransmitterPoints,
-                                                    ];
-                                                    newPts[index] = {
-                                                      ...newPts[index],
-                                                      measuredMaDesc: e.target.value,
-                                                    };
-                                                    setBenchTransmitterPoints(
-                                                      newPts,
-                                                    );
-                                                  }}
+                                                  placeholder="Leitura Desc. 1"
+                                                  value={tp.measuredMaDesc ?? ""}
+                                                  onChange={(e) =>
+                                                    updateTxField(
+                                                      index,
+                                                      "measuredMaDesc",
+                                                      e.target.value,
+                                                    )
+                                                  }
                                                   className="w-24 bg-white border border-slate-300 rounded px-1.5 py-1 text-slate-900 text-center focus:ring-1 focus:ring-purple-600"
                                                 />
                                               </td>
-                                              <td className="p-2 text-center border-r border-slate-200 font-bold">
-                                                {hasData ? avgMa.toFixed(3) : "-"}
+                                              <td className="p-1.5 border-r border-slate-200 text-center">
+                                                <input
+                                                  type="number"
+                                                  step="any"
+                                                  placeholder="Leitura Asc. 2"
+                                                  value={tp.measuredMaAsc2 ?? ""}
+                                                  onChange={(e) =>
+                                                    updateTxField(
+                                                      index,
+                                                      "measuredMaAsc2",
+                                                      e.target.value,
+                                                    )
+                                                  }
+                                                  className="w-24 bg-white border border-slate-300 rounded px-1.5 py-1 text-slate-900 text-center focus:ring-1 focus:ring-indigo-600"
+                                                />
                                               </td>
-                                              <td
-                                                className={`p-2 text-center border-r border-slate-200 font-bold ${!pass ? "text-rose-600" : "text-slate-800"}`}
-                                              >
-                                                {hasData
-                                                  ? errMa > 0
-                                                    ? `+${errMa.toFixed(3)}`
-                                                    : errMa.toFixed(3)
-                                                  : "-"}
+                                              <td className="p-1.5 border-r border-slate-200 text-center">
+                                                <input
+                                                  type="number"
+                                                  step="any"
+                                                  placeholder="Leitura Desc. 2"
+                                                  value={tp.measuredMaDesc2 ?? ""}
+                                                  onChange={(e) =>
+                                                    updateTxField(
+                                                      index,
+                                                      "measuredMaDesc2",
+                                                      e.target.value,
+                                                    )
+                                                  }
+                                                  className="w-24 bg-white border border-slate-300 rounded px-1.5 py-1 text-slate-900 text-center focus:ring-1 focus:ring-indigo-600"
+                                                />
                                               </td>
-                                              <td
-                                                className={`p-2 text-center border-r border-slate-200 font-bold ${!pass ? "text-rose-600" : "text-slate-800"}`}
-                                              >
-                                                {hasData
-                                                  ? `${errPercentSpan > 0 ? "+" : ""}${errPercentSpan.toFixed(2)}%`
-                                                  : "-"}
-                                              </td>
-                                              <td className="p-2 text-center">
-                                                {hasData && (
-                                                  <span
-                                                    className={`px-2 py-0.5 rounded font-bold text-[9px] ${pass ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}`}
-                                                  >
-                                                    {pass ? "OK" : "EXCEDE MPE"}
-                                                  </span>
-                                                )}
-                                              </td>
+                                              {benchTransmitterCycleCount === 3 && (
+                                                <>
+                                                  <td className="p-1.5 border-r border-slate-200 text-center">
+                                                    <input
+                                                      type="number"
+                                                      step="any"
+                                                      placeholder="Leitura Asc. 3"
+                                                      value={tp.measuredMaAsc3 ?? ""}
+                                                      onChange={(e) =>
+                                                        updateTxField(
+                                                          index,
+                                                          "measuredMaAsc3",
+                                                          e.target.value,
+                                                        )
+                                                      }
+                                                      className="w-24 bg-white border border-slate-300 rounded px-1.5 py-1 text-slate-900 text-center focus:ring-1 focus:ring-blue-600"
+                                                    />
+                                                  </td>
+                                                  <td className="p-1.5 text-center">
+                                                    <input
+                                                      type="number"
+                                                      step="any"
+                                                      placeholder="Leitura Desc. 3"
+                                                      value={tp.measuredMaDesc3 ?? ""}
+                                                      onChange={(e) =>
+                                                        updateTxField(
+                                                          index,
+                                                          "measuredMaDesc3",
+                                                          e.target.value,
+                                                        )
+                                                      }
+                                                      className="w-24 bg-white border border-slate-300 rounded px-1.5 py-1 text-slate-900 text-center focus:ring-1 focus:ring-blue-600"
+                                                    />
+                                                  </td>
+                                                </>
+                                              )}
                                             </tr>
-                                          );
-                                        },
+                                            {benchShowAppliedPvPerCycle && (
+                                              <tr className="bg-amber-50/40 text-[10px]">
+                                                <td
+                                                  colSpan={3}
+                                                  className="p-1.5 text-right border-r border-slate-200 font-sans font-semibold text-amber-900"
+                                                >
+                                                  PV Aplicada ({activeInst.unit}) no ponto {tp.percent}%:
+                                                </td>
+                                                <td className="p-1 border-r border-slate-200 text-center">
+                                                  <input
+                                                    type="number"
+                                                    step="any"
+                                                    placeholder={`PV Asc1 (${tp.nominalPv})`}
+                                                    value={tp.appliedPvAsc1 ?? ""}
+                                                    onChange={(e) =>
+                                                      updateTxField(
+                                                        index,
+                                                        "appliedPvAsc1",
+                                                        e.target.value,
+                                                      )
+                                                    }
+                                                    className="w-24 bg-white border border-amber-300 rounded px-1 py-0.5 text-center text-slate-800"
+                                                  />
+                                                </td>
+                                                <td className="p-1 border-r border-slate-200 text-center">
+                                                  <input
+                                                    type="number"
+                                                    step="any"
+                                                    placeholder={`PV Desc1 (${tp.nominalPv})`}
+                                                    value={tp.appliedPvDesc1 ?? ""}
+                                                    onChange={(e) =>
+                                                      updateTxField(
+                                                        index,
+                                                        "appliedPvDesc1",
+                                                        e.target.value,
+                                                      )
+                                                    }
+                                                    className="w-24 bg-white border border-amber-300 rounded px-1 py-0.5 text-center text-slate-800"
+                                                  />
+                                                </td>
+                                                <td className="p-1 border-r border-slate-200 text-center">
+                                                  <input
+                                                    type="number"
+                                                    step="any"
+                                                    placeholder={`PV Asc2 (${tp.nominalPv})`}
+                                                    value={tp.appliedPvAsc2 ?? ""}
+                                                    onChange={(e) =>
+                                                      updateTxField(
+                                                        index,
+                                                        "appliedPvAsc2",
+                                                        e.target.value,
+                                                      )
+                                                    }
+                                                    className="w-24 bg-white border border-amber-300 rounded px-1 py-0.5 text-center text-slate-800"
+                                                  />
+                                                </td>
+                                                <td className="p-1 border-r border-slate-200 text-center">
+                                                  <input
+                                                    type="number"
+                                                    step="any"
+                                                    placeholder={`PV Desc2 (${tp.nominalPv})`}
+                                                    value={tp.appliedPvDesc2 ?? ""}
+                                                    onChange={(e) =>
+                                                      updateTxField(
+                                                        index,
+                                                        "appliedPvDesc2",
+                                                        e.target.value,
+                                                      )
+                                                    }
+                                                    className="w-24 bg-white border border-amber-300 rounded px-1 py-0.5 text-center text-slate-800"
+                                                  />
+                                                </td>
+                                                {benchTransmitterCycleCount === 3 && (
+                                                  <>
+                                                    <td className="p-1 border-r border-slate-200 text-center">
+                                                      <input
+                                                        type="number"
+                                                        step="any"
+                                                        placeholder={`PV Asc3 (${tp.nominalPv})`}
+                                                        value={tp.appliedPvAsc3 ?? ""}
+                                                        onChange={(e) =>
+                                                          updateTxField(
+                                                            index,
+                                                            "appliedPvAsc3",
+                                                            e.target.value,
+                                                          )
+                                                        }
+                                                        className="w-24 bg-white border border-amber-300 rounded px-1 py-0.5 text-center text-slate-800"
+                                                      />
+                                                    </td>
+                                                    <td className="p-1 text-center">
+                                                      <input
+                                                        type="number"
+                                                        step="any"
+                                                        placeholder={`PV Desc3 (${tp.nominalPv})`}
+                                                        value={tp.appliedPvDesc3 ?? ""}
+                                                        onChange={(e) =>
+                                                          updateTxField(
+                                                            index,
+                                                            "appliedPvDesc3",
+                                                            e.target.value,
+                                                          )
+                                                        }
+                                                        className="w-24 bg-white border border-amber-300 rounded px-1 py-0.5 text-center text-slate-800"
+                                                      />
+                                                    </td>
+                                                  </>
+                                                )}
+                                              </tr>
+                                            )}
+                                          </React.Fragment>
+                                        ),
                                       )}
                                     </tbody>
                                   </table>
                                 </div>
-                                <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-3 text-[11px]">
-                                  <div className="flex flex-wrap items-center gap-4 text-slate-700 font-mono">
-                                    <span>
-                                      <strong>Maior Erro:</strong> {maxErrPctTx.toFixed(2)}% Span (Limite: ±{effectiveTxMpe}% Span)
-                                    </span>
-                                    <span>
-                                      <strong>Maior Histerese:</strong> {maxHystTx.toFixed(3)} {sigCfg.unit}
-                                    </span>
+
+                                {/* 2. SEÇÃO PRÓPRIA DE RESULTADOS CALCULADOS AUTOMATICAMENTE */}
+                                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <h5 className="font-bold text-slate-800 text-xs uppercase tracking-wider">
+                                      Resultados Metrológicos Calculados Automaticamente ({benchTransmitterCycleCount} Ciclos Completos)
+                                    </h5>
+                                    <div>
+                                      {!liveTxEval.allRequiredReadingsFilled ? (
+                                        <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
+                                          Leituras Obrigatórias Pendentes ({benchTransmitterCycleCount} ciclos)
+                                        </span>
+                                      ) : liveTxEval.allPointsPass ? (
+                                        <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                                          APROVADO — Todos os pontos dentro de ±{effectiveTxMpe}% Span
+                                        </span>
+                                      ) : (
+                                        <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 font-bold text-[10px]">
+                                          REPROVADO — Erro máximo ({liveTxEval.maxErrorPercentSpan.toFixed(2)}% Span) excede ±{effectiveTxMpe}% Span
+                                        </span>
+                                      )}
+                                    </div>
                                   </div>
-                                  <div>
-                                    {!allFilledTx ? (
-                                      <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
-                                        Preencha todas as leituras Ascendentes e Descendentes
-                                      </span>
-                                    ) : maxErrPctTx <= effectiveTxMpe ? (
-                                      <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-                                        APROVADO — Todos os pontos dentro de ±{effectiveTxMpe}% Span
-                                      </span>
-                                    ) : (
-                                      <span className="px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 font-bold text-[10px]">
-                                        REPROVADO — Erro máximo ({maxErrPctTx.toFixed(2)}% Span) excede ±{effectiveTxMpe}% Span
-                                      </span>
-                                    )}
+
+                                  <div className="overflow-x-auto border border-slate-200 rounded-lg bg-white">
+                                    <table className="w-full text-center text-[10px] border-collapse font-mono">
+                                      <thead>
+                                        <tr className="bg-slate-100 text-slate-700 font-sans font-bold border-b border-slate-200">
+                                          <th className="p-1.5 border-r border-slate-200">% Faixa</th>
+                                          <th className="p-1.5 border-r border-slate-200">Média Asc. ({sigCfg.unit})</th>
+                                          <th className="p-1.5 border-r border-slate-200">Média Desc. ({sigCfg.unit})</th>
+                                          <th className="p-1.5 border-r border-slate-200">Média Geral ({sigCfg.unit})</th>
+                                          <th className="p-1.5 border-r border-slate-200">Erro Abs. ({sigCfg.unit})</th>
+                                          <th className="p-1.5 border-r border-slate-200">Erro (% Span)</th>
+                                          <th className="p-1.5 border-r border-slate-200">Histerese Máx. ({sigCfg.unit} / %)</th>
+                                          <th className="p-1.5 border-r border-slate-200">Repetib. Máx. ({sigCfg.unit} / %)</th>
+                                          <th className="p-1.5 border-r border-slate-200">Incerteza U (±{sigCfg.unit})</th>
+                                          <th className="p-1.5 border-r border-slate-200">k (95,45%)</th>
+                                          <th className="p-1.5">Status</th>
+                                        </tr>
+                                      </thead>
+                                      <tbody className="divide-y divide-slate-100">
+                                        {liveTxEval.points.map((pt, idx) => {
+                                          const hasAnyReading =
+                                            pt.meanAscending !== undefined ||
+                                            pt.meanDescending !== undefined;
+                                          const withinMpe =
+                                            Math.abs(pt.errPercentSpan || 0) <= effectiveTxMpe;
+                                          return (
+                                            <tr key={idx} className="hover:bg-slate-50">
+                                              <td className="p-1.5 border-r border-slate-200 font-bold text-purple-900">
+                                                {pt.percent}%
+                                              </td>
+                                              <td className="p-1.5 border-r border-slate-200">
+                                                {pt.meanAscending !== undefined
+                                                  ? pt.meanAscending.toFixed(4)
+                                                  : "—"}
+                                              </td>
+                                              <td className="p-1.5 border-r border-slate-200">
+                                                {pt.meanDescending !== undefined
+                                                  ? pt.meanDescending.toFixed(4)
+                                                  : "—"}
+                                              </td>
+                                              <td className="p-1.5 border-r border-slate-200 font-bold text-slate-900">
+                                                {hasAnyReading && pt.meanReading !== undefined
+                                                  ? pt.meanReading.toFixed(4)
+                                                  : "—"}
+                                              </td>
+                                              <td
+                                                className={`p-1.5 border-r border-slate-200 font-bold ${
+                                                  hasAnyReading && !withinMpe
+                                                    ? "text-rose-600"
+                                                    : "text-slate-800"
+                                                }`}
+                                              >
+                                                {hasAnyReading && pt.errMa !== undefined
+                                                  ? `${pt.errMa > 0 ? "+" : ""}${pt.errMa.toFixed(4)}`
+                                                  : "—"}
+                                              </td>
+                                              <td
+                                                className={`p-1.5 border-r border-slate-200 font-bold ${
+                                                  hasAnyReading && !withinMpe
+                                                    ? "text-rose-600"
+                                                    : "text-slate-800"
+                                                }`}
+                                              >
+                                                {hasAnyReading && pt.errPercentSpan !== undefined
+                                                  ? `${pt.errPercentSpan > 0 ? "+" : ""}${pt.errPercentSpan.toFixed(2)}%`
+                                                  : "—"}
+                                              </td>
+                                              <td className="p-1.5 border-r border-slate-200">
+                                                {hasAnyReading
+                                                  ? `${(pt.hysteresis || 0).toFixed(4)} (${(pt.hysteresisPercent || 0).toFixed(2)}%)`
+                                                  : "—"}
+                                              </td>
+                                              <td className="p-1.5 border-r border-slate-200">
+                                                {hasAnyReading
+                                                  ? `${(pt.repeatability || 0).toFixed(4)} (${(pt.repeatabilityPercent || 0).toFixed(2)}%)`
+                                                  : "—"}
+                                              </td>
+                                              <td className="p-1.5 border-r border-slate-200 font-bold text-royal-blue">
+                                                {pt.expandedUncertainty !== undefined
+                                                  ? `±${pt.expandedUncertainty.toFixed(4)}`
+                                                  : "—"}
+                                              </td>
+                                              <td className="p-1.5 border-r border-slate-200">
+                                                {pt.coverageFactor !== undefined
+                                                  ? pt.coverageFactor.toFixed(2)
+                                                  : "2.00"}
+                                              </td>
+                                              <td className="p-1.5">
+                                                {hasAnyReading ? (
+                                                  <span
+                                                    className={`px-2 py-0.5 rounded font-sans font-bold text-[9px] ${
+                                                      pt.pass
+                                                        ? "bg-emerald-100 text-emerald-700"
+                                                        : withinMpe
+                                                          ? "bg-amber-100 text-amber-800"
+                                                          : "bg-rose-100 text-rose-700"
+                                                    }`}
+                                                  >
+                                                    {pt.pass
+                                                      ? "OK"
+                                                      : withinMpe
+                                                        ? "CICLO PEND."
+                                                        : "EXCEDE EMA"}
+                                                  </span>
+                                                ) : (
+                                                  "—"
+                                                )}
+                                              </td>
+                                            </tr>
+                                          );
+                                        })}
+                                      </tbody>
+                                    </table>
                                   </div>
+
+                                  <div className="flex flex-wrap items-center justify-between gap-3 text-[11px] pt-1">
+                                    <div className="flex flex-wrap items-center gap-4 text-slate-700 font-mono">
+                                      <span>
+                                        <strong>Maior Erro:</strong>{" "}
+                                        {liveTxEval.maxErrorPercentSpan.toFixed(2)}% Span (EMA: ±
+                                        {effectiveTxMpe}% Span)
+                                      </span>
+                                      <span>
+                                        <strong>Histerese Máx.:</strong>{" "}
+                                        {liveTxEval.maxHysteresis.toFixed(4)} {sigCfg.unit} (
+                                        {liveTxEval.maxHysteresisPercent.toFixed(2)}% Span)
+                                      </span>
+                                      <span>
+                                        <strong>Repetibilidade Máx.:</strong>{" "}
+                                        {liveTxEval.maxRepeatability.toFixed(4)} {sigCfg.unit} (
+                                        {liveTxEval.maxRepeatabilityPercent.toFixed(2)}% Span)
+                                      </span>
+                                      <span>
+                                        <strong>Incerteza Expandida (U):</strong> ±
+                                        {liveTxEval.maxExpandedUncertainty.toFixed(4)} {sigCfg.unit} (
+                                        {liveTxEval.maxExpandedUncertaintyPercentSpan.toFixed(2)}% Span | k ={" "}
+                                        {liveTxEval.dominantCoverageFactorK.toFixed(2)} | 95,45%)
+                                      </span>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setBenchShowUncertaintyBudget((prev) => !prev)
+                                      }
+                                      className="px-2.5 py-1 rounded bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold text-[10px] cursor-pointer"
+                                    >
+                                      {benchShowUncertaintyBudget
+                                        ? "Ocultar Orçamento de Incerteza (GUM)"
+                                        : "Exibir Orçamento de Incerteza (GUM / Welch-Satterthwaite)"}
+                                    </button>
+                                  </div>
+
+                                  {/* 3. SEÇÃO EXPANSÍVEL DO ORÇAMENTO DE INCERTEZA (GUM) */}
+                                  {benchShowUncertaintyBudget && (
+                                    <div className="bg-white border border-slate-300 rounded-lg p-3 space-y-2.5 text-[11px]">
+                                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
+                                        <span className="font-bold text-slate-800 uppercase text-[10px]">
+                                          Detalhamento do Orçamento de Incerteza (ISO/IEC Guide 98-3 / NIT-DICLA-021)
+                                        </span>
+                                        <span className="text-[10px] text-slate-500 font-mono">
+                                          {liveTxEval.selectedPressureProfile
+                                            ? `Canal Pressão: ${liveTxEval.selectedPressureProfile.id} (Cert. ${liveTxEval.selectedPressureProfile.certificateNumber}) | `
+                                            : ""}
+                                          {liveTxEval.selectedElectricalProfile
+                                            ? `Perfil Elétrico: ${liveTxEval.selectedElectricalProfile.id} (Cert. ${liveTxEval.selectedElectricalProfile.certificateNumber})`
+                                            : ""}
+                                        </span>
+                                      </div>
+
+                                      {liveTxEval.missingStandardUncertaintyWarning && (
+                                        <div className="bg-amber-50 border border-amber-200 text-amber-800 p-2 rounded text-[10px] font-semibold">
+                                          {liveTxEval.missingStandardUncertaintyWarning}
+                                        </div>
+                                      )}
+
+                                      <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                                        {liveTxEval.points.map((pt, idx) => (
+                                          <div
+                                            key={idx}
+                                            className="border border-slate-200 rounded p-2 space-y-1 bg-slate-50/50"
+                                          >
+                                            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                                              <span className="font-bold text-slate-900">
+                                                Ponto {pt.percent}% ({pt.nominalPv} {activeInst.unit} →{" "}
+                                                {Number(pt.expectedMa).toFixed(3)} {sigCfg.unit})
+                                              </span>
+                                              <span>
+                                                u_A = {(pt.standardUncertaintyTypeA || 0).toFixed(5)}{" "}
+                                                {sigCfg.unit} (ν_A = {pt.degreesOfFreedomTypeA ?? 0}) |
+                                                u_B = {(pt.standardUncertaintyTypeB || 0).toFixed(5)}{" "}
+                                                {sigCfg.unit} | u_c ={" "}
+                                                {(pt.combinedUncertainty || 0).toFixed(5)} {sigCfg.unit}{" "}
+                                                | ν_eff ={" "}
+                                                {pt.effectiveDegreesOfFreedom === "infinite"
+                                                  ? "∞"
+                                                  : pt.effectiveDegreesOfFreedom}{" "}
+                                                | k = {(pt.coverageFactor || 2).toFixed(2)} |{" "}
+                                                <strong className="text-royal-blue">
+                                                  U = ±{(pt.expandedUncertainty || 0).toFixed(4)}{" "}
+                                                  {sigCfg.unit}
+                                                </strong>
+                                              </span>
+                                            </div>
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[10px] text-slate-600 font-mono">
+                                              {(pt.typeBUncertaintyComponents || []).map((comp) => (
+                                                <div
+                                                  key={comp.id}
+                                                  className="bg-white border border-slate-200 rounded px-2 py-1 flex items-center justify-between gap-2"
+                                                >
+                                                  <span className="truncate" title={comp.source}>
+                                                    • {comp.label}
+                                                    {comp.usedNearestPointFallbackForNullZero
+                                                      ? " [ponto adj. > 0]"
+                                                      : ""}
+                                                  </span>
+                                                  <span className="font-bold text-slate-800 whitespace-nowrap">
+                                                    u = {comp.standardUncertaintyOutputUnit.toFixed(5)}{" "}
+                                                    {sigCfg.unit}
+                                                  </span>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -2850,6 +3296,152 @@
                               </select>
                             </div>
                           </div>
+
+                          {/* Painel Automático de Seleção Única do Padrão Multifuncional BPC-070-36 (Seção 6) */}
+                          {selectedInstrumentType === "transmissor" &&
+                            benchStandardA &&
+                            (() => {
+                              const rawStdA = referenceStandards.find(
+                                (s) => s.id === benchStandardA,
+                              );
+                              if (
+                                !rawStdA ||
+                                (!isBpc07036Standard(rawStdA) &&
+                                  !hasMultifunctionalMetrologicalProfiles(rawStdA))
+                              ) {
+                                return null;
+                              }
+                              const effStdA = resolveEffectiveStandardWithProfiles(
+                                rawStdA,
+                              ) as ReferenceStandard;
+                              const minRaw =
+                                benchCalibrationRangeMin !== "" &&
+                                !isNaN(Number(benchCalibrationRangeMin))
+                                  ? Number(benchCalibrationRangeMin)
+                                  : Number(activeInst.rangeMin) || 0;
+                              const maxRaw =
+                                benchCalibrationRangeMax !== "" &&
+                                !isNaN(Number(benchCalibrationRangeMax))
+                                  ? Number(benchCalibrationRangeMax)
+                                  : Number(activeInst.rangeMax) || 0;
+                              const pressSuggestion = suggestPressureProfileForTransmitter({
+                                standard: effStdA,
+                                rangeMin: minRaw,
+                                rangeMax: maxRaw,
+                                pvUnit: activeInst.unit,
+                                preferredProfileId: benchSelectedPressureProfileId || undefined,
+                              });
+                              const elecProfile = resolveElectricalProfileForSignal({
+                                standard: effStdA,
+                                outputSignal: benchOutputSignal || activeInst.outputSignal,
+                                preferredProfileId: benchSelectedElectricalProfileId || undefined,
+                                mode: "measure",
+                              });
+                              const validityDateStr =
+                                effStdA.expirationDate || BPC_070_36_INTERNAL_VALIDITY;
+                              const todayIso = new Date().toISOString().slice(0, 10);
+                              const isValidDate = validityDateStr >= todayIso;
+
+                              return (
+                                <div className="bg-blue-950 text-white p-3.5 rounded-xl border border-blue-800 space-y-2.5 text-xs">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="px-2 py-0.5 rounded bg-blue-500/30 border border-blue-400/40 font-mono font-bold text-[11px] text-blue-200">
+                                        Padrão Multifuncional Único: {effStdA.identification || BPC_070_36_TAG}
+                                      </span>
+                                      <span className="text-[11px] text-blue-200">
+                                        {effStdA.manufacturer || "Presys"}{" "}
+                                        {effStdA.model || "PC-507-3-4-C-6-M-9-M"} • Lab:{" "}
+                                        {effStdA.rbcLab || "Presys — PRYME LAB (CAL 0193)"}
+                                      </span>
+                                    </div>
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                        isValidDate
+                                          ? "bg-emerald-500/20 border border-emerald-400/40 text-emerald-200"
+                                          : "bg-rose-500/20 border border-rose-400/40 text-rose-200"
+                                      }`}
+                                    >
+                                      Validade Interna: {formatDateBR(validityDateStr)}{" "}
+                                      {isValidDate ? "(Válido)" : "(Vencido)"}
+                                    </span>
+                                  </div>
+
+                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                                    <div className="bg-blue-900/50 border border-blue-800 rounded-lg p-2.5 space-y-1.5">
+                                      <label className="block font-bold text-blue-200 text-[11px]">
+                                        1. Canal de Pressão (Cert. RBC{" "}
+                                        {pressSuggestion.selectedProfile?.certificateNumber ||
+                                          effStdA.pressureCertificateNumber ||
+                                          BPC_070_36_PRESSURE_CERT}
+                                        )
+                                      </label>
+                                      <select
+                                        value={
+                                          benchSelectedPressureProfileId ||
+                                          pressSuggestion.selectedProfile?.id ||
+                                          ""
+                                        }
+                                        onChange={(e) => {
+                                          setBenchSelectedPressureProfileId(e.target.value);
+                                          setBenchPressureChannelConfirmed(true);
+                                        }}
+                                        className="w-full bg-slate-900 border border-blue-600 rounded px-2.5 py-1.5 text-white font-mono text-xs"
+                                      >
+                                        {pressSuggestion.allPressureProfiles.map((prof) => {
+                                          const isSuggested =
+                                            pressSuggestion.suggestedProfile?.id === prof.id;
+                                          return (
+                                            <option key={prof.id} value={prof.id}>
+                                              Canal {prof.id}: {prof.rangeMin} a {prof.rangeMax}{" "}
+                                              {prof.unit} (Res: {prof.resolution} {prof.unit})
+                                              {isSuggested ? " ★ Sugerido para a faixa" : ""}
+                                            </option>
+                                          );
+                                        })}
+                                      </select>
+                                      <p className="text-[10px] text-blue-200/90">
+                                        {pressSuggestion.reason}
+                                      </p>
+                                      <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 cursor-pointer pt-0.5">
+                                        <input
+                                          type="checkbox"
+                                          checked={benchPressureChannelConfirmed}
+                                          onChange={(e) =>
+                                            setBenchPressureChannelConfirmed(e.target.checked)
+                                          }
+                                          className="rounded border-blue-400 text-emerald-500"
+                                        />
+                                        <span>
+                                          Canal de pressão ({benchSelectedPressureProfileId || pressSuggestion.selectedProfile?.id || "C1"}) confirmado para esta calibração
+                                        </span>
+                                      </label>
+                                    </div>
+
+                                    <div className="bg-blue-900/50 border border-blue-800 rounded-lg p-2.5 space-y-1.5">
+                                      <label className="block font-bold text-blue-200 text-[11px]">
+                                        2. Perfil Elétrico de Saída (Cert. RBC{" "}
+                                        {elecProfile?.certificateNumber ||
+                                          effStdA.electricalCertificateNumber ||
+                                          BPC_070_36_ELECTRICAL_CERT}
+                                        )
+                                      </label>
+                                      <div className="bg-slate-900 border border-blue-700 rounded px-2.5 py-1.5 font-mono text-xs text-emerald-300 font-bold">
+                                        {elecProfile
+                                          ? `Perfil ${elecProfile.id}: ${elecProfile.rangeMin} a ${elecProfile.rangeMax} ${elecProfile.unit} (Resolução: ${elecProfile.resolution} ${elecProfile.unit})`
+                                          : "Perfil elétrico automático conforme sinal de saída"}
+                                      </div>
+                                      <p className="text-[10px] text-blue-200/90">
+                                        ✓ O padrão multifuncional{" "}
+                                        <strong>{effStdA.identification || BPC_070_36_TAG}</strong>{" "}
+                                        cobre simultaneamente a variável de processo e a medição do sinal de saída ({benchOutputSignal}).{" "}
+                                        <strong>Não é obrigatório preencher Padrão B ou Padrão C.</strong>
+                                      </p>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
                         </div>
 
                         <div className="space-y-3 text-xs bg-blue-50/50 p-4 rounded-xl border border-blue-200">
@@ -4443,21 +5035,41 @@
                               {report?.referenceStandards &&
                               report.referenceStandards.length > 0 ? (
                                 report.referenceStandards.map(
-                                  (std: ReferenceStandard, idx: number) => (
-                                    <p key={std.id || idx}>
-                                      <span className="font-bold">
-                                        Padrão {String.fromCharCode(65 + idx)}:
-                                      </span>{" "}
-                                      {std.identification
-                                        ? `[${std.identification}] `
-                                        : ""}
-                                      Certificado Nº {std.certificateNumber} -
-                                      Tipo: {std.instrumentType} - Faixa:{" "}
-                                      {std.range || "—"} - Validade:{" "}
-                                      {formatDateBR(std.expirationDate)} - Lab
-                                      RBC: {std.rbcLab}
-                                    </p>
-                                  ),
+                                  (std: ReferenceStandard, idx: number) => {
+                                    const isMulti =
+                                      isBpc07036Standard(std) ||
+                                      Boolean(
+                                        std.pressureCertificateNumber &&
+                                          std.electricalCertificateNumber,
+                                      );
+                                    const certDisplay =
+                                      isMulti && certificateInstrumentType === "transmissor"
+                                        ? `${std.pressureCertificateNumber || BPC_070_36_PRESSURE_CERT}${
+                                            report?.selectedPressureProfileId
+                                              ? ` (Canal ${report.selectedPressureProfileId})`
+                                              : ""
+                                          } e ${std.electricalCertificateNumber || BPC_070_36_ELECTRICAL_CERT}${
+                                            report?.selectedElectricalProfileId
+                                              ? ` (Perfil ${report.selectedElectricalProfileId})`
+                                              : ""
+                                          }`
+                                        : std.certificateNumber;
+                                    return (
+                                      <p key={std.id || idx}>
+                                        <span className="font-bold">
+                                          Padrão {String.fromCharCode(65 + idx)}:
+                                        </span>{" "}
+                                        {std.identification
+                                          ? `[${std.identification}] `
+                                          : ""}
+                                        Certificado Nº {certDisplay} - Tipo:{" "}
+                                        {std.instrumentType} - Faixa:{" "}
+                                        {std.range || "—"} - Validade:{" "}
+                                        {formatDateBR(std.expirationDate)} - Lab
+                                        RBC: {std.rbcLab}
+                                      </p>
+                                    );
+                                  },
                                 )
                               ) : referenceStandards &&
                                 referenceStandards.length > 0 ? (
@@ -4592,55 +5204,250 @@
                               ) : certificateInstrumentType === "transmissor" ? (
                                 (() => {
                                   const sigCfg = getTransmitterSignalConfig(report?.outputSignal || inst.outputSignal);
-                                  const txPoints = Array.isArray(report?.transmitterPoints) ? report.transmitterPoints : [];
+                                  const rawTxPoints = Array.isArray(report?.transmitterPoints) ? report.transmitterPoints : [];
+                                  const minPvCert =
+                                    report?.calibrationRangeMin !== undefined && !isNaN(Number(report.calibrationRangeMin))
+                                      ? Number(report.calibrationRangeMin)
+                                      : Number(inst.rangeMin) || 0;
+                                  const maxPvCert =
+                                    report?.calibrationRangeMax !== undefined && !isNaN(Number(report.calibrationRangeMax))
+                                      ? Number(report.calibrationRangeMax)
+                                      : Number(inst.rangeMax) || 0;
+                                  const certTxEval = evaluateTransmitterCalibrationCurve({
+                                    points: rawTxPoints,
+                                    pvMin: minPvCert,
+                                    pvMax: maxPvCert,
+                                    pvUnit: inst.unit,
+                                    outputSignal: report?.outputSignal || inst.outputSignal,
+                                    mpePercent: Number(report?.mpe ?? inst.mpe ?? 0.5),
+                                    subdivision: report?.subdivision ?? inst.subdivision,
+                                    configuredCycleCount: report?.transmitterCycleCount,
+                                    enforceConfiguredCycles: false,
+                                    standards:
+                                      report?.referenceStandards && report.referenceStandards.length > 0
+                                        ? report.referenceStandards
+                                        : referenceStandards,
+                                    selectedPressureProfileId: report?.selectedPressureProfileId,
+                                    selectedElectricalProfileId: report?.selectedElectricalProfileId,
+                                  });
+                                  const txPoints = certTxEval.points;
+                                  const executedCycles =
+                                    report?.transmitterCycleCount ?? certTxEval.executedCycleCount;
+                                  const maxHystVal =
+                                    report?.maxHysteresis !== undefined
+                                      ? Number(report.maxHysteresis)
+                                      : certTxEval.maxHysteresis;
+                                  const maxHystPctVal =
+                                    report?.maxHysteresisPercent !== undefined
+                                      ? Number(report.maxHysteresisPercent)
+                                      : certTxEval.maxHysteresisPercent;
+                                  const maxRepVal =
+                                    report?.maxRepeatability !== undefined
+                                      ? Number(report.maxRepeatability)
+                                      : certTxEval.maxRepeatability;
+                                  const maxRepPctVal =
+                                    report?.maxRepeatabilityPercent !== undefined
+                                      ? Number(report.maxRepeatabilityPercent)
+                                      : certTxEval.maxRepeatabilityPercent;
+                                  const domUVal =
+                                    report?.maxExpandedUncertainty !== undefined &&
+                                    Number(report.maxExpandedUncertainty) > 0
+                                      ? Number(report.maxExpandedUncertainty)
+                                      : certTxEval.maxExpandedUncertainty;
+                                  const domKVal =
+                                    report?.coverageFactorK !== undefined &&
+                                    Number(report.coverageFactorK) > 0
+                                      ? Number(report.coverageFactorK)
+                                      : certTxEval.dominantCoverageFactorK;
+                                  const covProbVal =
+                                    report?.coverageProbabilityPercent ??
+                                    certTxEval.coverageProbabilityPercent ??
+                                    95.45;
+
                                   return (
-                                    <div className="space-y-3 text-[10px]">
+                                    <div className="space-y-2.5 text-[10px]">
                                       <div className="grid grid-cols-2 gap-x-6 gap-y-1 border border-slate-300 p-2">
                                         <p><span className="font-bold">Sinal de Saída:</span> {report?.outputSignal || inst.outputSignal || "4 a 20 mA DC (HART)"}</p>
                                         <p><span className="font-bold">Span Elétrico:</span> {sigCfg.label}</p>
                                         <p><span className="font-bold">Classe de Exatidão:</span> {report?.accuracyClass || inst.accuracyClass || "Classe 0.5 (Transmissor)"}</p>
                                         <p><span className="font-bold">Erro Máximo Admissível (EMA):</span> ±{report?.mpe ?? inst.mpe ?? 0.5}% Span</p>
                                       </div>
-                                      <table className="w-full text-center border-collapse text-[10px]">
+
+                                      {/* Tabela Principal do Certificado do Transmissor (Seção 7) */}
+                                      <table className="w-full text-center border-collapse text-[9.5px]">
                                         <thead>
                                           <tr className="bg-slate-100 font-bold border border-slate-300">
                                             <th className="p-1 border border-slate-300">% Faixa</th>
-                                            <th className="p-1 border border-slate-300">PV Nominal ({inst.unit})</th>
+                                            <th className="p-1 border border-slate-300">Variável de Processo ({inst.unit})</th>
                                             <th className="p-1 border border-slate-300">Saída Esperada ({sigCfg.unit})</th>
-                                            <th className="p-1 border border-slate-300">Saída Asc. ({sigCfg.unit})</th>
-                                            <th className="p-1 border border-slate-300">Saída Desc. ({sigCfg.unit})</th>
-                                            <th className="p-1 border border-slate-300">Média ({sigCfg.unit})</th>
-                                            <th className="p-1 border border-slate-300">Erro ({sigCfg.unit})</th>
+                                            <th className="p-1 border border-slate-300">Média Ascendente ({sigCfg.unit})</th>
+                                            <th className="p-1 border border-slate-300">Média Descendente ({sigCfg.unit})</th>
+                                            <th className="p-1 border border-slate-300">Média Geral ({sigCfg.unit})</th>
+                                            <th className="p-1 border border-slate-300">Erro Absoluto ({sigCfg.unit})</th>
                                             <th className="p-1 border border-slate-300">Erro (% Span)</th>
+                                            <th className="p-1 border border-slate-300">Incerteza Expandida U ({sigCfg.unit})</th>
                                             <th className="p-1 border border-slate-300">Resultado</th>
                                           </tr>
                                         </thead>
                                         <tbody>
                                           {txPoints.map((tp: any, idx: number) => {
-                                            const a = Number(tp.measuredMaAsc);
-                                            const d = Number(tp.measuredMaDesc);
-                                            const hasA = tp.measuredMaAsc !== "" && tp.measuredMaAsc !== undefined && Number.isFinite(a);
-                                            const hasD = tp.measuredMaDesc !== "" && tp.measuredMaDesc !== undefined && Number.isFinite(d);
-                                            const avg = tp.avgMa !== undefined ? Number(tp.avgMa) : (hasA && hasD ? (a + d) / 2 : hasA ? a : hasD ? d : 0);
-                                            const err = tp.errMa !== undefined ? Number(tp.errMa) : Number((avg - Number(tp.expectedMa || 0)).toFixed(3));
-                                            const errPct = tp.errPercentSpan !== undefined ? Number(tp.errPercentSpan) : Number(((err / sigCfg.span) * 100).toFixed(2));
-                                            const pass = tp.pass !== undefined ? tp.pass : Math.abs(errPct) <= Number(report?.mpe ?? inst.mpe ?? 0.5);
+                                            const meanAsc =
+                                              tp.meanAscending !== undefined
+                                                ? Number(tp.meanAscending)
+                                                : tp.measuredMaAsc !== "" && tp.measuredMaAsc !== undefined
+                                                  ? Number(tp.measuredMaAsc)
+                                                  : NaN;
+                                            const meanDesc =
+                                              tp.meanDescending !== undefined
+                                                ? Number(tp.meanDescending)
+                                                : tp.measuredMaDesc !== "" && tp.measuredMaDesc !== undefined
+                                                  ? Number(tp.measuredMaDesc)
+                                                  : NaN;
+                                            const hasA = Number.isFinite(meanAsc);
+                                            const hasD = Number.isFinite(meanDesc);
+                                            const meanGeneral =
+                                              tp.meanReading !== undefined
+                                                ? Number(tp.meanReading)
+                                                : tp.avgMa !== undefined
+                                                  ? Number(tp.avgMa)
+                                                  : hasA && hasD
+                                                    ? (meanAsc + meanDesc) / 2
+                                                    : hasA
+                                                      ? meanAsc
+                                                      : hasD
+                                                        ? meanDesc
+                                                        : 0;
+                                            const err =
+                                              tp.errMa !== undefined
+                                                ? Number(tp.errMa)
+                                                : Number((meanGeneral - Number(tp.expectedMa || 0)).toFixed(3));
+                                            const errPct =
+                                              tp.errPercentSpan !== undefined
+                                                ? Number(tp.errPercentSpan)
+                                                : Number(((err / sigCfg.span) * 100).toFixed(2));
+                                            const pointU =
+                                              tp.expandedUncertainty !== undefined &&
+                                              Number.isFinite(Number(tp.expandedUncertainty))
+                                                ? Number(tp.expandedUncertainty)
+                                                : domUVal;
+                                            const pass =
+                                              tp.pass !== undefined
+                                                ? tp.pass
+                                                : Math.abs(errPct) <= Number(report?.mpe ?? inst.mpe ?? 0.5);
+
                                             return (
                                               <tr key={idx}>
                                                 <td className="p-1 border border-slate-300 font-bold">{tp.percent}%</td>
                                                 <td className="p-1 border border-slate-300 font-bold">{tp.nominalPv} {inst.unit}</td>
                                                 <td className="p-1 border border-slate-300">{Number(tp.expectedMa || 0).toFixed(3)}</td>
-                                                <td className="p-1 border border-slate-300">{hasA ? a.toFixed(3) : "-"}</td>
-                                                <td className="p-1 border border-slate-300">{hasD ? d.toFixed(3) : "-"}</td>
-                                                <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? avg.toFixed(3) : "-"}</td>
+                                                <td className="p-1 border border-slate-300">{hasA ? meanAsc.toFixed(3) : "-"}</td>
+                                                <td className="p-1 border border-slate-300">{hasD ? meanDesc.toFixed(3) : "-"}</td>
+                                                <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? meanGeneral.toFixed(3) : "-"}</td>
                                                 <td className="p-1 border border-slate-300">{hasA || hasD ? `${err > 0 ? "+" : ""}${err.toFixed(3)}` : "-"}</td>
                                                 <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? `${errPct > 0 ? "+" : ""}${errPct.toFixed(2)}%` : "-"}</td>
+                                                <td className="p-1 border border-slate-300 font-mono">±{Number(pointU || 0).toFixed(3)}</td>
                                                 <td className="p-1 border border-slate-300 font-bold">{pass === false ? "NÃO CONFORME" : "CONFORME"}</td>
                                               </tr>
                                             );
                                           })}
                                         </tbody>
                                       </table>
+
+                                      {/* Seção Complementar Obrigatória do Certificado do Transmissor (Seção 7) */}
+                                      <div className="border border-slate-300 p-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1 bg-slate-50/40 text-[9.5px]">
+                                        <p>
+                                          <span className="font-bold">Quantidade de ciclos executados:</span>{" "}
+                                          {executedCycles}{" "}
+                                          {executedCycles === 1
+                                            ? "ciclo (Asc./Desc.)"
+                                            : "ciclos completos (Asc./Desc.)"}
+                                        </p>
+                                        <p>
+                                          <span className="font-bold">Histerese máxima:</span>{" "}
+                                          {maxHystVal.toFixed(3)} {sigCfg.unit}
+                                        </p>
+                                        <p>
+                                          <span className="font-bold">Histerese percentual:</span>{" "}
+                                          {maxHystPctVal.toFixed(2)}% Span
+                                        </p>
+                                        <p>
+                                          <span className="font-bold">Repetibilidade máxima:</span>{" "}
+                                          {executedCycles >= 2
+                                            ? `${maxRepVal.toFixed(3)} ${sigCfg.unit}`
+                                            : `0,000 ${sigCfg.unit} (1 ciclo)`}
+                                        </p>
+                                        <p>
+                                          <span className="font-bold">Repetibilidade percentual:</span>{" "}
+                                          {executedCycles >= 2
+                                            ? `${maxRepPctVal.toFixed(2)}% Span`
+                                            : "0,00% Span (1 ciclo)"}
+                                        </p>
+                                        <p>
+                                          <span className="font-bold">Probabilidade de abrangência:</span>{" "}
+                                          {String(covProbVal).replace(".", ",")}%
+                                        </p>
+                                        <p className="col-span-2 sm:col-span-3">
+                                          <span className="font-bold">Fator de abrangência (k):</span>{" "}
+                                          k = {domKVal.toFixed(2).replace(".", ",")} (correspondente à maior incerteza expandida U = ±{domUVal.toFixed(3)} {sigCfg.unit}, calculada por ponto via Welch-Satterthwaite)
+                                        </p>
+                                      </div>
+
+                                      {/* Seção Interna Expansível para Inspeção dos Ciclos Brutos (Oculta na impressão para preservar 2 páginas) */}
+                                      {executedCycles >= 2 && (
+                                        <div className="print:hidden pt-1">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setShowInternalCertRawCycles((prev) => !prev)
+                                            }
+                                            className="text-[10px] font-bold text-royal-blue hover:underline cursor-pointer"
+                                          >
+                                            {showInternalCertRawCycles
+                                              ? "Ocultar leituras individuais por ciclo (Conferência Interna)"
+                                              : `Inspecionar leituras individuais dos ${executedCycles} ciclos (Conferência Interna)`}
+                                          </button>
+                                          {showInternalCertRawCycles && (
+                                            <div className="mt-1.5 overflow-x-auto border border-slate-200 rounded">
+                                              <table className="w-full text-center text-[9.5px] border-collapse font-mono">
+                                                <thead>
+                                                  <tr className="bg-slate-100 font-bold border-b border-slate-200">
+                                                    <th className="p-1 border-r border-slate-200">% Faixa</th>
+                                                    <th className="p-1 border-r border-slate-200">PV ({inst.unit})</th>
+                                                    <th className="p-1 border-r border-slate-200">Asc. 1</th>
+                                                    <th className="p-1 border-r border-slate-200">Desc. 1</th>
+                                                    <th className="p-1 border-r border-slate-200">Asc. 2</th>
+                                                    <th className="p-1 border-r border-slate-200">Desc. 2</th>
+                                                    {executedCycles >= 3 && (
+                                                      <>
+                                                        <th className="p-1 border-r border-slate-200">Asc. 3</th>
+                                                        <th className="p-1">Desc. 3</th>
+                                                      </>
+                                                    )}
+                                                  </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-slate-100">
+                                                  {txPoints.map((tp: any, i: number) => (
+                                                    <tr key={i}>
+                                                      <td className="p-1 border-r border-slate-200 font-bold">{tp.percent}%</td>
+                                                      <td className="p-1 border-r border-slate-200">{tp.nominalPv}</td>
+                                                      <td className="p-1 border-r border-slate-200">{tp.measuredMaAsc !== "" && tp.measuredMaAsc !== undefined ? Number(tp.measuredMaAsc).toFixed(3) : "-"}</td>
+                                                      <td className="p-1 border-r border-slate-200">{tp.measuredMaDesc !== "" && tp.measuredMaDesc !== undefined ? Number(tp.measuredMaDesc).toFixed(3) : "-"}</td>
+                                                      <td className="p-1 border-r border-slate-200">{tp.measuredMaAsc2 !== "" && tp.measuredMaAsc2 !== undefined ? Number(tp.measuredMaAsc2).toFixed(3) : "-"}</td>
+                                                      <td className="p-1 border-r border-slate-200">{tp.measuredMaDesc2 !== "" && tp.measuredMaDesc2 !== undefined ? Number(tp.measuredMaDesc2).toFixed(3) : "-"}</td>
+                                                      {executedCycles >= 3 && (
+                                                        <>
+                                                          <td className="p-1 border-r border-slate-200">{tp.measuredMaAsc3 !== "" && tp.measuredMaAsc3 !== undefined ? Number(tp.measuredMaAsc3).toFixed(3) : "-"}</td>
+                                                          <td className="p-1">{tp.measuredMaDesc3 !== "" && tp.measuredMaDesc3 !== undefined ? Number(tp.measuredMaDesc3).toFixed(3) : "-"}</td>
+                                                        </>
+                                                      )}
+                                                    </tr>
+                                                  ))}
+                                                </tbody>
+                                              </table>
+                                            </div>
+                                          )}
+                                        </div>
+                                      )}
                                     </div>
                                   );
                                 })()
