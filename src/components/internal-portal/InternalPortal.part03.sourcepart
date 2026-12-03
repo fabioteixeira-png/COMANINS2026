@@ -4706,15 +4706,7 @@
                             </h1>
                             <h2 className="font-bold text-lg text-slate-900 mt-1 uppercase">
                               CERTIFICADO DE CALIBRAÇÃO Nº {certNumber}
-                              {report?.certificateRevision && Number(report.certificateRevision) > 0
-                                ? ` — Revisão ${String(report.certificateRevision).padStart(2, "0")}`
-                                : ""}
                             </h2>
-                            {report?.certificateRevision && Number(report.certificateRevision) > 0 && (
-                              <p className="text-[9px] font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-0.5 inline-block mt-0.5">
-                                Este documento substitui a versão anterior do certificado {certNumber}
-                              </p>
-                            )}
                             <p className="text-[10px] font-bold mt-1 font-mono text-slate-800">
                               Chave de Autenticidade (QRCode):{" "}
                               <span className="bg-slate-100 px-1.5 py-0.5 rounded border border-slate-300 font-extrabold text-blue-900 tracking-wider select-all">
@@ -4946,26 +4938,6 @@
                                 instrument: inst,
                               })}
                             </p>
-                            {report?.certificateRevision && Number(report.certificateRevision) > 0 && (
-                              <div className="pl-4 mt-1 text-[10px] text-slate-700 bg-slate-50 border border-slate-200 rounded p-1.5 space-y-0.5">
-                                <p>
-                                  <span className="font-bold">Revisão do Certificado:</span>{" "}
-                                  Revisão {String(report.certificateRevision).padStart(2, "0")}
-                                  {report.certificateRevisedAt
-                                    ? ` (${formatDateBR(String(report.certificateRevisedAt).split("T")[0])})`
-                                    : ""}
-                                  {report.certificateRevisedBy
-                                    ? ` — Emitida por: ${report.certificateRevisedBy}`
-                                    : ""}
-                                </p>
-                                {report.certificateRevisionReason && (
-                                  <p>
-                                    <span className="font-bold">Motivo da revisão:</span>{" "}
-                                    {report.certificateRevisionReason}
-                                  </p>
-                                )}
-                              </div>
-                            )}
                           </div>
 
                           {(() => {
@@ -5464,63 +5436,6 @@
                                           k = {domKVal.toFixed(2).replace(".", ",")} (correspondente à maior incerteza expandida U = ±{domUVal.toFixed(3)} {sigCfg.unit}, calculada por ponto via Welch-Satterthwaite)
                                         </p>
                                       </div>
-
-                                      {/* Seção Interna Expansível para Inspeção dos Ciclos Brutos (Oculta na impressão para preservar 2 páginas) */}
-                                      {executedCycles >= 2 && (
-                                        <div className="print:hidden pt-1">
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setShowInternalCertRawCycles((prev) => !prev)
-                                            }
-                                            className="text-[10px] font-bold text-royal-blue hover:underline cursor-pointer"
-                                          >
-                                            {showInternalCertRawCycles
-                                              ? "Ocultar leituras individuais por ciclo (Conferência Interna)"
-                                              : `Inspecionar leituras individuais dos ${executedCycles} ciclos (Conferência Interna)`}
-                                          </button>
-                                          {showInternalCertRawCycles && (
-                                            <div className="mt-1.5 overflow-x-auto border border-slate-200 rounded">
-                                              <table className="w-full text-center text-[9.5px] border-collapse font-mono">
-                                                <thead>
-                                                  <tr className="bg-slate-100 font-bold border-b border-slate-200">
-                                                    <th className="p-1 border-r border-slate-200">% Faixa</th>
-                                                    <th className="p-1 border-r border-slate-200">PV ({inst.unit})</th>
-                                                    <th className="p-1 border-r border-slate-200">Asc. 1</th>
-                                                    <th className="p-1 border-r border-slate-200">Desc. 1</th>
-                                                    <th className="p-1 border-r border-slate-200">Asc. 2</th>
-                                                    <th className="p-1 border-r border-slate-200">Desc. 2</th>
-                                                    {executedCycles >= 3 && (
-                                                      <>
-                                                        <th className="p-1 border-r border-slate-200">Asc. 3</th>
-                                                        <th className="p-1">Desc. 3</th>
-                                                      </>
-                                                    )}
-                                                  </tr>
-                                                </thead>
-                                                <tbody className="divide-y divide-slate-100">
-                                                  {txPoints.map((tp: any, i: number) => (
-                                                    <tr key={i}>
-                                                      <td className="p-1 border-r border-slate-200 font-bold">{tp.percent}%</td>
-                                                      <td className="p-1 border-r border-slate-200">{tp.nominalPv}</td>
-                                                      <td className="p-1 border-r border-slate-200">{tp.measuredMaAsc !== "" && tp.measuredMaAsc !== undefined ? Number(tp.measuredMaAsc).toFixed(3) : "-"}</td>
-                                                      <td className="p-1 border-r border-slate-200">{tp.measuredMaDesc !== "" && tp.measuredMaDesc !== undefined ? Number(tp.measuredMaDesc).toFixed(3) : "-"}</td>
-                                                      <td className="p-1 border-r border-slate-200">{tp.measuredMaAsc2 !== "" && tp.measuredMaAsc2 !== undefined ? Number(tp.measuredMaAsc2).toFixed(3) : "-"}</td>
-                                                      <td className="p-1 border-r border-slate-200">{tp.measuredMaDesc2 !== "" && tp.measuredMaDesc2 !== undefined ? Number(tp.measuredMaDesc2).toFixed(3) : "-"}</td>
-                                                      {executedCycles >= 3 && (
-                                                        <>
-                                                          <td className="p-1 border-r border-slate-200">{tp.measuredMaAsc3 !== "" && tp.measuredMaAsc3 !== undefined ? Number(tp.measuredMaAsc3).toFixed(3) : "-"}</td>
-                                                          <td className="p-1">{tp.measuredMaDesc3 !== "" && tp.measuredMaDesc3 !== undefined ? Number(tp.measuredMaDesc3).toFixed(3) : "-"}</td>
-                                                        </>
-                                                      )}
-                                                    </tr>
-                                                  ))}
-                                                </tbody>
-                                              </table>
-                                            </div>
-                                          )}
-                                        </div>
-                                      )}
                                     </div>
                                   );
                                 })()

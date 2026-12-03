@@ -1281,15 +1281,7 @@ export default function ClientPortal({
                       </h1>
                       <h2 className="font-bold text-lg text-slate-900 mt-1 uppercase">
                         CERTIFICADO DE CALIBRAÇÃO Nº {certNumber}
-                        {selectedReport?.certificateRevision && Number(selectedReport.certificateRevision) > 0
-                          ? ` — Revisão ${String(selectedReport.certificateRevision).padStart(2, '0')}`
-                          : ''}
                       </h2>
-                      {selectedReport?.certificateRevision && Number(selectedReport.certificateRevision) > 0 && (
-                        <p className="text-[9px] font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-0.5 inline-block mt-0.5">
-                          Este documento substitui a versão anterior do certificado {certNumber}
-                        </p>
-                      )}
                       <p className="text-[10px] font-bold mt-1 font-mono text-slate-800">
                         Chave de Autenticidade (QRCode): <span className="bg-slate-100 px-1.5 py-0.5 rounded border border-slate-300 font-extrabold text-blue-900 tracking-wider select-all">{certAuthKey}</span>
                       </p>
@@ -1382,26 +1374,6 @@ export default function ClientPortal({
                         <p><span className="font-bold">Data de emissão:</span> {formatCertificateIssuedDateDisplay({ report: selectedReport, instrument: inst }).dateText}</p>
                       </div>
                       <p className="pl-4 mt-1"><span className="font-bold">Local de calibração:</span> {calibrationLocation}</p>
-                      {selectedReport?.certificateRevision && Number(selectedReport.certificateRevision) > 0 && (
-                        <div className="pl-4 mt-1 text-[10px] text-slate-700 bg-slate-50 border border-slate-200 rounded p-1.5 space-y-0.5">
-                          <p>
-                            <span className="font-bold">Revisão do Certificado:</span>{' '}
-                            Revisão {String(selectedReport.certificateRevision).padStart(2, '0')}
-                            {selectedReport.certificateRevisedAt
-                              ? ` (${formatDateBR(String(selectedReport.certificateRevisedAt).split('T')[0])})`
-                              : ''}
-                            {selectedReport.certificateRevisedBy
-                              ? ` — Emitida por: ${selectedReport.certificateRevisedBy}`
-                              : ''}
-                          </p>
-                          {selectedReport.certificateRevisionReason && (
-                            <p>
-                              <span className="font-bold">Motivo da revisão:</span>{' '}
-                              {selectedReport.certificateRevisionReason}
-                            </p>
-                          )}
-                        </div>
-                      )}
                     </div>
 
                     {(() => {
