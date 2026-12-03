@@ -47,6 +47,9 @@ import {
   evaluateFieldEnvironmentalRecordConditions,
   buildFieldEnvironmentalSnapshot,
   matchFieldEnvironmentalRecordForCalibration,
+  COMMUNICATION_PROTOCOL_OPTIONS,
+  normalizeCommunicationProtocolOption,
+  evaluateCommunicationProtocolMethodCompatibility,
   type FieldEnvironmentalRecord,
   type FieldEnvironmentalChecks,
 } from './src/types.ts';
@@ -4135,6 +4138,8 @@ const ADMIN_INSTRUMENT_CORRECTION_FIELDS = new Set([
   'photoCalibrated',
   'photoCalibratedPath',
   'instrumentTechnology',
+  'communicationProtocol',
+  'communicationProtocolOther',
   'calibrationDate',
   'calibrationDateEvidence',
   'calibrationProcedure',
@@ -4169,6 +4174,8 @@ const ADMIN_INSTRUMENT_CORRECTION_LABELS: Record<string, string> = {
   photoCalibrated: 'Foto após laboratório',
   photoCalibratedPath: 'Arquivo da foto após laboratório',
   instrumentTechnology: 'Tipo / Tecnologia do Instrumento',
+  communicationProtocol: 'Protocolo de Comunicação',
+  communicationProtocolOther: 'Protocolo de Comunicação (Outro)',
   calibrationDate: 'Data Efetiva de Calibração',
   calibrationDateEvidence: 'Evidência da Data de Calibração',
   calibrationProcedure: 'Procedimento de Calibração',
@@ -4189,6 +4196,11 @@ const VALID_INSTRUMENT_TECHNOLOGIES = new Set([
   'Pneumático',
   'Eletrônico',
   'Não informado',
+]);
+
+const VALID_COMMUNICATION_PROTOCOLS = new Set<string>([
+  ...COMMUNICATION_PROTOCOL_OPTIONS,
+  'FOUNDATION Fieldbus',
 ]);
 
 function parseAndValidateCalendarDateYYYYMMDD(raw: string): {
@@ -4365,6 +4377,23 @@ app.post(
           normalizedChanges.instrumentTechnology = techVal;
           continue;
         }
+        if (key === 'communicationProtocol') {
+          const rawProtoVal = value == null ? '' : String(value).trim();
+          if (!rawProtoVal) continue;
+          if (!VALID_COMMUNICATION_PROTOCOLS.has(rawProtoVal)) {
+            return res.status(400).json({
+              error: 'INVALID_COMMUNICATION_PROTOCOL',
+              message: `Protocolo de Comunicação inválido (${rawProtoVal}).`,
+            });
+          }
+          normalizedChanges.communicationProtocol = normalizeCommunicationProtocolOption(rawProtoVal);
+          continue;
+        }
+        if (key === 'communicationProtocolOther') {
+          const otherVal = value == null ? '' : String(value).trim();
+          normalizedChanges.communicationProtocolOther = otherVal.slice(0, 160);
+          continue;
+        }
         if (key === 'calibrationDate') {
           const dateVal = value == null ? '' : String(value).trim();
           if (!dateVal) continue;
@@ -4395,6 +4424,19 @@ app.post(
               ? 2000
               : 1000;
         normalizedChanges[key] = nextValue.slice(0, maxLen);
+      }
+
+      if (normalizedChanges.communicationProtocol === 'Outro') {
+        const customProto = String(normalizedChanges.communicationProtocolOther || '').trim();
+        if (!customProto) {
+          return res.status(400).json({
+            error: 'COMMUNICATION_PROTOCOL_OTHER_REQUIRED',
+            message: 'Informe a descrição personalizada quando o Protocolo de Comunicação for "Outro".',
+          });
+        }
+        normalizedChanges.communicationProtocolOther = customProto;
+      } else if (Object.prototype.hasOwnProperty.call(normalizedChanges, 'communicationProtocol')) {
+        normalizedChanges.communicationProtocolOther = '';
       }
 
       const instrumentRef = firestoreDb.collection('instruments').doc(instrumentId);
@@ -4525,6 +4567,8 @@ app.post(
           calibrationDate: 'date',
           calibrationDateEvidence: 'calibrationDateEvidence',
           instrumentTechnology: 'instrumentTechnology',
+          communicationProtocol: 'communicationProtocol',
+          communicationProtocolOther: 'communicationProtocolOther',
           calibrationProcedure: 'calibrationProcedure',
           calibrationProcedureRevision: 'calibrationProcedureRevision',
           metrologicalNorm: 'metrologicalNorm',
@@ -4614,6 +4658,8 @@ app.post(
           'rangeMax2',
           'unit2',
           'instrumentTechnology',
+          'communicationProtocol',
+          'communicationProtocolOther',
           'calibrationProcedure',
           'metrologicalNorm',
           'calibrationMethodDescription',
@@ -4760,6 +4806,8 @@ app.post(
               certNumber: beforeReport?.certNumber || before?.certificateNumber || '',
               date: beforeReport?.date ?? null,
               instrumentTechnology: beforeReport?.instrumentTechnology ?? before?.instrumentTechnology ?? null,
+              communicationProtocol: beforeReport?.communicationProtocol ?? before?.communicationProtocol ?? null,
+              communicationProtocolOther: beforeReport?.communicationProtocolOther ?? before?.communicationProtocolOther ?? null,
               calibrationProcedure: beforeReport?.calibrationProcedure ?? before?.calibrationProcedure ?? null,
               calibrationProcedureRevision: beforeReport?.calibrationProcedureRevision ?? null,
               metrologicalNorm: beforeReport?.metrologicalNorm ?? before?.metrologicalNorm ?? null,
@@ -4798,6 +4846,31 @@ app.post(
 
           transaction.update(targetReportDoc.ref, reportUpdatePayload);
 
+          // Proteção contra alteração indiscriminada de relatórios históricos anteriores do mesmo instrumento:
+          // Quando o cadastro do instrumento (via ficha ativa atual) tem o protocolo atualizado, congela o valor anterior
+          // nos relatórios históricos mais antigos que ainda não possuíam communicationProtocol gravado na própria ficha.
+          if (
+            isEditingLatestActiveReport &&
+            Object.prototype.hasOwnProperty.call(effectiveInstrumentChanges, 'communicationProtocol') &&
+            activeReports.length > 1
+          ) {
+            const frozenHistoricalProtocol = String(before?.communicationProtocol || 'Não informado').trim() || 'Não informado';
+            const frozenHistoricalOther =
+              frozenHistoricalProtocol === 'Outro'
+                ? String(before?.communicationProtocolOther || '').trim()
+                : '';
+            for (const siblingDoc of activeReports) {
+              if (!siblingDoc || siblingDoc.id === targetReportDoc.id) continue;
+              const siblingData = siblingDoc.data() || {};
+              if (siblingData.communicationProtocol === undefined || siblingData.communicationProtocol === null || String(siblingData.communicationProtocol).trim() === '') {
+                transaction.update(siblingDoc.ref, {
+                  communicationProtocol: frozenHistoricalProtocol,
+                  ...(frozenHistoricalOther ? { communicationProtocolOther: frozenHistoricalOther } : {}),
+                });
+              }
+            }
+          }
+
           const revisionDocRef = firestoreDb!.collection('certificateRevisions').doc();
           transaction.set(revisionDocRef, {
             id: revisionDocRef.id,
@@ -4817,6 +4890,30 @@ app.post(
         if (Object.keys(effectiveInstrumentChanges).length > 0) {
           transaction.update(instrumentRef, { ...effectiveInstrumentChanges, updatedAt: nowIso });
         }
+
+        const protocolCompatibilityCheck = evaluateCommunicationProtocolMethodCompatibility({
+          communicationProtocol:
+            effectiveReportChanges.communicationProtocol ??
+            effectiveInstrumentChanges.communicationProtocol ??
+            beforeReport?.communicationProtocol ??
+            before?.communicationProtocol,
+          communicationProtocolOther:
+            effectiveReportChanges.communicationProtocolOther ??
+            effectiveInstrumentChanges.communicationProtocolOther ??
+            beforeReport?.communicationProtocolOther ??
+            before?.communicationProtocolOther,
+          instrumentTechnology:
+            effectiveReportChanges.instrumentTechnology ??
+            effectiveInstrumentChanges.instrumentTechnology ??
+            beforeReport?.instrumentTechnology ??
+            before?.instrumentTechnology,
+          outputSignal: beforeReport?.outputSignal ?? before?.outputSignal,
+          calibrationMethodDescription:
+            effectiveReportChanges.calibrationMethodDescription ??
+            effectiveInstrumentChanges.calibrationMethodDescription ??
+            beforeReport?.calibrationMethodDescription ??
+            before?.calibrationMethodDescription,
+        });
 
         transaction.set(auditRef, {
           action: 'INSTRUMENT_ADMIN_CORRECTION',
@@ -4839,6 +4936,7 @@ app.post(
             calibrationReportsModified,
             registrationSnapshotModified,
             changedFields: auditChanges,
+            protocolCompatibility: protocolCompatibilityCheck,
           },
         });
         updatedInstrument = { id: snapshot.id, ...before, ...effectiveInstrumentChanges, updatedAt: nowIso };

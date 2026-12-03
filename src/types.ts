@@ -27,6 +27,43 @@ export const INSTRUMENT_TECHNOLOGY_OPTIONS: readonly InstrumentTechnology[] = [
   'Não informado',
 ] as const;
 
+export type CommunicationProtocol =
+  | 'HART'
+  | 'FOUNDATION Fieldbus (FF)'
+  | 'PROFIBUS PA'
+  | 'PROFIBUS DP'
+  | 'WirelessHART'
+  | 'Honeywell DE'
+  | 'Modbus RTU'
+  | 'Modbus TCP'
+  | 'EtherNet/IP'
+  | 'PROFINET'
+  | 'IO-Link'
+  | 'ISA100.11a'
+  | 'Sem comunicação digital'
+  | 'Não aplicável'
+  | 'Não informado'
+  | 'Outro';
+
+export const COMMUNICATION_PROTOCOL_OPTIONS: readonly CommunicationProtocol[] = [
+  'HART',
+  'FOUNDATION Fieldbus (FF)',
+  'PROFIBUS PA',
+  'PROFIBUS DP',
+  'WirelessHART',
+  'Honeywell DE',
+  'Modbus RTU',
+  'Modbus TCP',
+  'EtherNet/IP',
+  'PROFINET',
+  'IO-Link',
+  'ISA100.11a',
+  'Sem comunicação digital',
+  'Não aplicável',
+  'Não informado',
+  'Outro',
+] as const;
+
 export type CalibrationStatus = 'Aguardando Triagem' | 'Aguardando Calibração' | 'Em Calibração' | 'Calibrado' | 'Aguardando Emissão de Certificado' | 'Entregue' | 'Não Conforme' | 'Disponível para Retirada' | 'Disponível na Prateleira' | 'RNC';
 
 export interface ClientOperationalUnit {
@@ -68,6 +105,8 @@ export interface Instrument {
   category: InstrumentCategory;
   typeSpec?: InstrumentType;
   instrumentTechnology?: InstrumentTechnology | string;
+  communicationProtocol?: CommunicationProtocol | string;
+  communicationProtocolOther?: string;
   metrologicalNorm?: string;
   calibrationMethodDescription?: string;
   calibrationProcedureRevision?: string;
@@ -671,6 +710,8 @@ export interface CalibrationReport {
   date: string;
   instrumentType?: InstrumentType;
   instrumentTechnology?: InstrumentTechnology | string;
+  communicationProtocol?: CommunicationProtocol | string;
+  communicationProtocolOther?: string;
   metrologicalNorm?: string;
   calibrationMethodDescription?: string;
   calibrationProcedureRevision?: string;
@@ -3468,6 +3509,145 @@ export function resolveInstrumentTechnology(
   const fromInst = String(instrument?.instrumentTechnology || '').trim();
   if (fromInst) return fromInst;
   return 'Não informado';
+}
+
+export function normalizeCommunicationProtocolOption(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.toLowerCase() === 'foundation fieldbus' ||
+    trimmed.toLowerCase() === 'foundation fieldbus (ff)'
+  ) {
+    return 'FOUNDATION Fieldbus (FF)';
+  }
+  return trimmed;
+}
+
+/**
+ * Resolve o Protocolo de Comunicação do instrumento, priorizando o snapshot
+ * gravado na ficha de calibração (report.communicationProtocol) e utilizando
+ * o cadastro do instrumento apenas quando a ficha não possuir valor registrado.
+ * Jamais presume um protocolo automaticamente com base em marca ou modelo.
+ */
+export function resolveInstrumentCommunicationProtocol(
+  report?: Partial<CalibrationReport> | null,
+  instrument?: Partial<Instrument> | null,
+): { protocol: string; protocolOther: string } {
+  const reportProto = normalizeCommunicationProtocolOption(report?.communicationProtocol);
+  if (reportProto) {
+    return {
+      protocol: reportProto,
+      protocolOther:
+        reportProto === 'Outro' ? String(report?.communicationProtocolOther || '').trim() : '',
+    };
+  }
+  const instProto = normalizeCommunicationProtocolOption(instrument?.communicationProtocol);
+  if (instProto) {
+    return {
+      protocol: instProto,
+      protocolOther:
+        instProto === 'Outro' ? String(instrument?.communicationProtocolOther || '').trim() : '',
+    };
+  }
+  return { protocol: '', protocolOther: '' };
+}
+
+/**
+ * Formata o Protocolo de Comunicação para exibição no Item 2 do Certificado de Calibração:
+ * - Quando "Não aplicável", "Não informado" ou ausente em registros históricos: retorna null (omite a linha).
+ * - Quando "Sem comunicação digital": apresenta em instrumentos eletrônicos/digitais/analógicos pertinentes
+ *   e omite quando o instrumento for estritamente Mecânico ou Pneumático.
+ * - Quando "FOUNDATION Fieldbus" / "FOUNDATION Fieldbus (FF)": exibe "FOUNDATION Fieldbus (FF)".
+ * - Quando "Outro": exibe a descrição personalizada informada em communicationProtocolOther.
+ */
+export function formatCertificateCommunicationProtocol(
+  report?: Partial<CalibrationReport> | null,
+  instrument?: Partial<Instrument> | null,
+): string | null {
+  const { protocol, protocolOther } = resolveInstrumentCommunicationProtocol(report, instrument);
+  if (!protocol || protocol === 'Não aplicável' || protocol === 'Não informado') {
+    return null;
+  }
+  if (protocol === 'Sem comunicação digital') {
+    const tech = resolveInstrumentTechnology(report, instrument);
+    if (tech === 'Mecânico' || tech === 'Pneumático') {
+      return null;
+    }
+    return 'Sem comunicação digital';
+  }
+  if (protocol === 'Outro') {
+    return protocolOther || null;
+  }
+  return protocol;
+}
+
+export interface CommunicationProtocolMethodCompatibility {
+  compatible: boolean;
+  requiresTechnicalEvaluation: boolean;
+  warningMessage: string;
+  technicalEvaluationAlert?: string;
+}
+
+/**
+ * Avalia se o protocolo de comunicação selecionado apresenta potencial incompatibilidade
+ * com o método de calibração, tecnologia ou sinal de saída registrados na ficha,
+ * encaminhando para avaliação técnica sem alterar resultados, fórmulas ou aprovação.
+ */
+export function evaluateCommunicationProtocolMethodCompatibility(options: {
+  communicationProtocol?: string | null;
+  communicationProtocolOther?: string | null;
+  outputSignal?: string | null;
+  calibrationMethodDescription?: string | null;
+  instrumentTechnology?: string | null;
+  instrumentType?: string | null;
+}): CommunicationProtocolMethodCompatibility {
+  const proto = normalizeCommunicationProtocolOption(options.communicationProtocol);
+  if (!proto || proto === 'Não aplicável' || proto === 'Não informado' || proto === 'Sem comunicação digital') {
+    return { compatible: true, requiresTechnicalEvaluation: false, warningMessage: '' };
+  }
+
+  const tech = String(options.instrumentTechnology || '').trim();
+  if (tech === 'Mecânico' || tech === 'Pneumático') {
+    const msg = `O protocolo digital "${proto}" foi associado a um instrumento com tecnologia "${tech}". Encaminhar para avaliação técnica (os resultados metrológicos foram preservados sem alteração automática).`;
+    return {
+      compatible: false,
+      requiresTechnicalEvaluation: true,
+      warningMessage: msg,
+      technicalEvaluationAlert: msg,
+    };
+  }
+
+  const purelyDigitalProtocols = new Set([
+    'FOUNDATION Fieldbus (FF)',
+    'PROFIBUS PA',
+    'PROFIBUS DP',
+    'WirelessHART',
+    'Modbus RTU',
+    'Modbus TCP',
+    'EtherNet/IP',
+    'PROFINET',
+    'IO-Link',
+    'ISA100.11a',
+  ]);
+  const signalText = `${options.outputSignal || ''} ${options.calibrationMethodDescription || ''}`.toLowerCase();
+  const mentionsAnalogLoop =
+    signalText.includes('4 a 20 ma') ||
+    signalText.includes('4-20 ma') ||
+    signalText.includes('4–20 ma') ||
+    signalText.includes('4 a 20ma') ||
+    signalText.includes('4-20ma');
+
+  if (purelyDigitalProtocols.has(proto) && mentionsAnalogLoop) {
+    const msg = `O protocolo "${proto}" foi selecionado em uma ficha cujo método/sinal registrado menciona saída analógica 4 a 20 mA. Encaminhar para avaliação técnica da compatibilidade documental (resultados metrológicos e aprovação mantidos inalterados).`;
+    return {
+      compatible: false,
+      requiresTechnicalEvaluation: true,
+      warningMessage: msg,
+      technicalEvaluationAlert: msg,
+    };
+  }
+
+  return { compatible: true, requiresTechnicalEvaluation: false, warningMessage: '' };
 }
 
 /**

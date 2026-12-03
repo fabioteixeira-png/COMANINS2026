@@ -50,6 +50,7 @@ import {
   BPC_070_36_ELECTRICAL_CERT,
   isFieldCalibrationModality,
   resolveInstrumentTechnology,
+  formatCertificateCommunicationProtocol,
   formatCertificateToleranceMpe,
   resolveTransmitterNormativeReferences,
   buildDefaultCalibrationMethodDescription,
@@ -1329,6 +1330,12 @@ export default function ClientPortal({
                         <p><span className="font-bold">Modelo:</span> {inst?.model || 'Não Consta'}</p>
                         <p><span className="font-bold">Nº Série:</span> {inst?.serialNumber || 'NAO CONSTA'}</p>
                         <p><span className="font-bold">Tipo:</span> {resolveInstrumentTechnology(selectedReport, inst)}</p>
+                        {(() => {
+                          const protocolDisplay = formatCertificateCommunicationProtocol(selectedReport, inst);
+                          return protocolDisplay ? (
+                            <p><span className="font-bold">Protocolo de Comunicação:</span> {protocolDisplay}</p>
+                          ) : null;
+                        })()}
                         <p><span className="font-bold">Faixa Nominal:</span> {isClientManovacuometro ? certRangeMin : inst?.rangeMin} {isClientManovacuometro ? certUnitNegative : ''} a {isClientManovacuometro ? certRangeMax : inst?.rangeMax} {inst?.unit}</p>
                         {!isClientManovacuometro &&
                           ((selectedReport?.calibrationRangeMin !== undefined && selectedReport?.calibrationRangeMax !== undefined && (selectedReport.calibrationRangeMin !== inst?.rangeMin || selectedReport.calibrationRangeMax !== inst?.rangeMax)) ||

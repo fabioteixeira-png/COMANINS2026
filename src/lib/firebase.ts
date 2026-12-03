@@ -23,7 +23,7 @@ import {
   QueryDocumentSnapshot
 , runTransaction, writeBatch } from "firebase/firestore";
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Client, ClientOperationalUnit, Instrument, InstrumentType, InstrumentTechnology, StandardMetrologicalProfile, TRANSMITTER_GUM_ALGORITHM_VERSION, buildDefaultCalibrationMethodDescription, resolveInstrumentTechnology, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan, CALIBRATION_LOCATION_FIELD, CALIBRATION_LOCATION_LABORATORY, EnvironmentalConditionStatus, RegistrationEvidenceType, evaluateEnvironmentalCompliance, isFieldCalibrationModality, parseOptionalFiniteNumber, evaluateTransmitterCalibrationCurve, FieldEnvironmentalRecord, FieldEnvironmentalMeasurement, FieldEnvironmentalChecks, FieldEnvironmentalSnapshot, FieldEnvironmentalUncertaintyMemory, FieldEnvironmentalRecordScope, RAC_TIMEZONE_DEFAULT, RAC_DEFAULT_INITIAL_TIME, RAC_DEFAULT_FINAL_TIME, normalizeOperationalUnitId, normalizeDateIsoOnly, validateThermoHygrometerForRac, validateFieldEnvironmentalMeasurement, computeFieldEnvironmentalAverages, evaluateFieldEnvironmentalRecordConditions, buildFieldEnvironmentalSnapshot, matchFieldEnvironmentalRecordForCalibration, EMPTY_FIELD_ENVIRONMENTAL_CHECKS } from '../types';
+import { Client, ClientOperationalUnit, Instrument, InstrumentType, InstrumentTechnology, CommunicationProtocol, COMMUNICATION_PROTOCOL_OPTIONS, normalizeCommunicationProtocolOption, resolveInstrumentCommunicationProtocol, formatCertificateCommunicationProtocol, evaluateCommunicationProtocolMethodCompatibility, StandardMetrologicalProfile, TRANSMITTER_GUM_ALGORITHM_VERSION, buildDefaultCalibrationMethodDescription, resolveInstrumentTechnology, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan, CALIBRATION_LOCATION_FIELD, CALIBRATION_LOCATION_LABORATORY, EnvironmentalConditionStatus, RegistrationEvidenceType, evaluateEnvironmentalCompliance, isFieldCalibrationModality, parseOptionalFiniteNumber, evaluateTransmitterCalibrationCurve, FieldEnvironmentalRecord, FieldEnvironmentalMeasurement, FieldEnvironmentalChecks, FieldEnvironmentalSnapshot, FieldEnvironmentalUncertaintyMemory, FieldEnvironmentalRecordScope, RAC_TIMEZONE_DEFAULT, RAC_DEFAULT_INITIAL_TIME, RAC_DEFAULT_FINAL_TIME, normalizeOperationalUnitId, normalizeDateIsoOnly, validateThermoHygrometerForRac, validateFieldEnvironmentalMeasurement, computeFieldEnvironmentalAverages, evaluateFieldEnvironmentalRecordConditions, buildFieldEnvironmentalSnapshot, matchFieldEnvironmentalRecordForCalibration, EMPTY_FIELD_ENVIRONMENTAL_CHECKS } from '../types';
 import { generateAuthKey } from '../utils/authKey';
 import { trackFirebaseOp } from './firebaseTelemetry';
 import { readPortalFastCache, writePortalFastCache, DEFAULT_FAST_CACHE_MAX_AGE_MS } from './portalFastCache';
@@ -1381,7 +1381,7 @@ export async function updateInstrumentDoc(id: string, updates: Partial<Instrumen
   const cleaned: Record<string, any> = {};
   for (const [key, val] of Object.entries(updates)) {
     if (val === undefined) {
-      if (key === 'rangeMin2' || key === 'rangeMax2' || key === 'unit2') {
+      if (key === 'rangeMin2' || key === 'rangeMax2' || key === 'unit2' || key === 'communicationProtocolOther') {
         cleaned[key] = deleteField();
       }
     } else if (typeof val === 'number' && Number.isNaN(val)) {
@@ -1707,6 +1707,8 @@ export async function saveCalibrationDoc(data: {
   selectedElectricalProfileId?: string;
   pressureChannelConfirmed?: boolean;
   instrumentTechnology?: InstrumentTechnology | string;
+  communicationProtocol?: CommunicationProtocol | string;
+  communicationProtocolOther?: string;
   calibrationMethodDescription?: string;
   calibrationProcedureRevision?: string;
   manufacturerAccuracyClass?: string;
@@ -2238,6 +2240,18 @@ export async function saveCalibrationDoc(data: {
     { instrumentTechnology: data.instrumentTechnology },
     activeInst,
   );
+  const resolvedCommunicationProtocolInfo = resolveInstrumentCommunicationProtocol(
+    {
+      communicationProtocol: data.communicationProtocol,
+      communicationProtocolOther: data.communicationProtocolOther,
+    },
+    activeInst,
+  );
+  const resolvedCommunicationProtocol = resolvedCommunicationProtocolInfo.protocol || undefined;
+  const resolvedCommunicationProtocolOther =
+    resolvedCommunicationProtocol === 'Outro'
+      ? resolvedCommunicationProtocolInfo.protocolOther || undefined
+      : undefined;
   const resolvedCalibrationMethodDescription =
     String(data.calibrationMethodDescription || '').trim() ||
     (data.instrumentType === 'transmissor'
@@ -2332,6 +2346,8 @@ export async function saveCalibrationDoc(data: {
     registrationEvidenceSource: data.registrationEvidenceSource || activeInst.registrationEvidenceSource,
     instrumentType: data.instrumentType,
     instrumentTechnology: resolvedInstrumentTechnology,
+    communicationProtocol: resolvedCommunicationProtocol,
+    communicationProtocolOther: resolvedCommunicationProtocolOther,
     metrologicalNorm: data.metrologicalNorm,
     calibrationMethodDescription: resolvedCalibrationMethodDescription,
     calibrationProcedureRevision: data.calibrationProcedureRevision || activeInst.calibrationProcedureRevision,
@@ -2422,6 +2438,8 @@ export async function saveCalibrationDoc(data: {
     nextCalibrationDate: nextCal.toISOString().split('T')[0],
     ...(data.instrumentType ? { typeSpec: data.instrumentType } : {}),
     ...(resolvedInstrumentTechnology ? { instrumentTechnology: resolvedInstrumentTechnology } : {}),
+    ...(resolvedCommunicationProtocol ? { communicationProtocol: resolvedCommunicationProtocol } : {}),
+    ...(resolvedCommunicationProtocolOther ? { communicationProtocolOther: resolvedCommunicationProtocolOther } : {}),
     ...(data.metrologicalNorm ? { metrologicalNorm: data.metrologicalNorm } : {}),
     ...(resolvedCalibrationMethodDescription ? { calibrationMethodDescription: resolvedCalibrationMethodDescription } : {}),
     ...(data.calibrationProcedureRevision ? { calibrationProcedureRevision: data.calibrationProcedureRevision } : {}),
@@ -2478,6 +2496,8 @@ export async function saveCalibrationDoc(data: {
     nextCalibrationDate: updatedInst.nextCalibrationDate,
     typeSpec: data.instrumentType,
     instrumentTechnology: resolvedInstrumentTechnology,
+    communicationProtocol: resolvedCommunicationProtocol,
+    communicationProtocolOther: resolvedCommunicationProtocolOther,
     metrologicalNorm: data.metrologicalNorm,
     calibrationMethodDescription: resolvedCalibrationMethodDescription,
     calibrationProcedureRevision: data.calibrationProcedureRevision,

@@ -2849,10 +2849,13 @@
                               if (ymd) return `${ymd[1]}-${ymd[2]}-${ymd[3]}`;
                               return rawDate;
                             })();
+                            const nextResolvedProto = resolveInstrumentCommunicationProtocol(nextRep, adminCorrectionTarget);
                             setAdminCorrectionForm((prev: any) => ({
                               ...prev,
                               reportId: nextRep.id,
                               instrumentTechnology: resolveInstrumentTechnology(nextRep, adminCorrectionTarget),
+                              communicationProtocol: nextResolvedProto.protocol || "Não informado",
+                              communicationProtocolOther: nextResolvedProto.protocolOther || "",
                               calibrationDate: normDate,
                               initialCalibrationDate: normDate,
                               calibrationDateEvidence: nextRep.calibrationDateEvidence || "",
@@ -2938,6 +2941,66 @@
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label className="block text-xs font-bold text-blue-950 mb-1">
+                    Protocolo de Comunicação (Item 2)
+                  </label>
+                  <select
+                    value={adminCorrectionForm.communicationProtocol || "Não informado"}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAdminCorrectionForm((prev: any) => ({
+                        ...prev,
+                        communicationProtocol: val,
+                        ...(val !== "Outro" ? { communicationProtocolOther: "" } : {}),
+                      }));
+                    }}
+                    className="w-full border border-blue-400 bg-blue-50/50 rounded-xl px-3 py-2 text-sm font-bold text-slate-900"
+                  >
+                    {COMMUNICATION_PROTOCOL_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {adminCorrectionForm.communicationProtocol === "Outro" && (
+                  <div>
+                    <label className="block text-xs font-bold text-blue-950 mb-1">
+                      Especifique o Protocolo (Outro) *
+                    </label>
+                    <input
+                      type="text"
+                      value={adminCorrectionForm.communicationProtocolOther || ""}
+                      onChange={(e) =>
+                        setAdminCorrectionForm((prev: any) => ({
+                          ...prev,
+                          communicationProtocolOther: e.target.value,
+                        }))
+                      }
+                      placeholder="Ex: CANopen, DeviceNet, proprietário..."
+                      className="w-full border border-blue-400 bg-blue-50/50 rounded-xl px-3 py-2 text-sm text-slate-900"
+                    />
+                  </div>
+                )}
+                {(() => {
+                  const activeRepForCompat =
+                    reports.find((r: any) => r.id === adminCorrectionForm.reportId) || null;
+                  const compat = evaluateCommunicationProtocolMethodCompatibility({
+                    communicationProtocol: adminCorrectionForm.communicationProtocol,
+                    communicationProtocolOther: adminCorrectionForm.communicationProtocolOther,
+                    instrumentTechnology: adminCorrectionForm.instrumentTechnology,
+                    outputSignal: activeRepForCompat?.outputSignal || adminCorrectionTarget?.outputSignal,
+                    calibrationMethodDescription: adminCorrectionForm.calibrationMethodDescription,
+                  });
+                  if (!compat.requiresTechnicalEvaluation) return null;
+                  return (
+                    <div className="md:col-span-2 lg:col-span-3 bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs text-amber-950">
+                      <p className="font-bold">Sinalização para Avaliação Técnica (Protocolo × Método de Calibração):</p>
+                      <p className="mt-0.5">{compat.warningMessage}</p>
+                    </div>
+                  );
+                })()}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Faixa Mínima (1ª Escala / Escala Negativa)
@@ -3462,6 +3525,14 @@
                     return;
                   }
 
+                  if (
+                    editingInstrumentData.communicationProtocol === "Outro" &&
+                    !String(editingInstrumentData.communicationProtocolOther || "").trim()
+                  ) {
+                    alert("Informe a descrição personalizada quando o Protocolo de Comunicação for 'Outro'.");
+                    return;
+                  }
+
                   await updateInstrumentDoc(editingInstrumentData.id, {
                     tag: editingInstrumentData.tag || "",
                     certificateNumber:
@@ -3476,6 +3547,14 @@
                     typeSpec: detectedTypeOnEdit,
                     instrumentTechnology:
                       editingInstrumentData.instrumentTechnology || "Não informado",
+                    communicationProtocol:
+                      normalizeCommunicationProtocolOption(
+                        editingInstrumentData.communicationProtocol || "Não informado",
+                      ),
+                    communicationProtocolOther:
+                      editingInstrumentData.communicationProtocol === "Outro"
+                        ? String(editingInstrumentData.communicationProtocolOther || "").trim()
+                        : undefined,
                     rangeMin: Number(String(editingInstrumentData.rangeMin).replace(",", ".")) || 0,
                     rangeMax: Number(String(editingInstrumentData.rangeMax).replace(",", ".")) || 0,
                     unit: editingInstrumentData.unit || "bar",
@@ -3718,6 +3797,52 @@
                       ))}
                     </select>
                   </div>
+                  <div>
+                    <label className="block text-slate-700 font-semibold mb-1">
+                      Protocolo de Comunicação
+                    </label>
+                    <select
+                      value={
+                        normalizeCommunicationProtocolOption(
+                          editingInstrumentData.communicationProtocol || "Não informado",
+                        )
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEditingInstrumentData({
+                          ...editingInstrumentData,
+                          communicationProtocol: val as CommunicationProtocol,
+                          ...(val !== "Outro" ? { communicationProtocolOther: "" } : {}),
+                        });
+                      }}
+                      className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 focus:ring-1 focus:ring-royal-blue font-semibold"
+                    >
+                      {COMMUNICATION_PROTOCOL_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {editingInstrumentData.communicationProtocol === "Outro" && (
+                    <div>
+                      <label className="block text-slate-700 font-semibold mb-1">
+                        Especifique o Protocolo (Outro) *
+                      </label>
+                      <input
+                        type="text"
+                        value={editingInstrumentData.communicationProtocolOther || ""}
+                        onChange={(e) =>
+                          setEditingInstrumentData({
+                            ...editingInstrumentData,
+                            communicationProtocolOther: e.target.value,
+                          })
+                        }
+                        placeholder="Ex: CANopen, DeviceNet, proprietário..."
+                        className="w-full bg-slate-50 border border-slate-300 rounded px-3 py-2 text-slate-900 focus:ring-1 focus:ring-royal-blue"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 

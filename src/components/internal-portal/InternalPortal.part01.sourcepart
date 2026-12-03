@@ -261,6 +261,12 @@ import {
   buildBpc07036StandardPayloadFromJson,
   INSTRUMENT_TECHNOLOGY_OPTIONS,
   InstrumentTechnology,
+  COMMUNICATION_PROTOCOL_OPTIONS,
+  CommunicationProtocol,
+  normalizeCommunicationProtocolOption,
+  resolveInstrumentCommunicationProtocol,
+  formatCertificateCommunicationProtocol,
+  evaluateCommunicationProtocolMethodCompatibility,
   TRANSMITTER_NORMATIVE_REFERENCE_OPTIONS,
   resolveInstrumentTechnology,
   formatCertificateToleranceMpe,
@@ -959,6 +965,8 @@ const INSTRUMENT_SHEET_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'category', label: 'Categoria' },
   { key: 'typeSpec', label: 'Tipo do Instrumento (Método)' },
   { key: 'instrumentTechnology', label: 'Tipo / Tecnologia do Instrumento' },
+  { key: 'communicationProtocol', label: 'Protocolo de Comunicação' },
+  { key: 'communicationProtocolOther', label: 'Protocolo de Comunicação (Outro)' },
   { key: 'metrologicalNorm', label: 'Norma Metrológica' },
   { key: 'sensorType', label: 'Tipo de Sensor' },
   { key: 'outputSignal', label: 'Sinal de Saída' },
@@ -1361,6 +1369,8 @@ export default function InternalPortal({
   const [instSubdivision, setInstSubdivision] = useState<any>("");
   const [instTypeSpec, setInstTypeSpec] = useState<any>("manometro");
   const [instTechnology, setInstTechnology] = useState<InstrumentTechnology>("Não informado");
+  const [instCommunicationProtocol, setInstCommunicationProtocol] = useState<string>("");
+  const [instCommunicationProtocolOther, setInstCommunicationProtocolOther] = useState<string>("");
   const [instRangeMin2, setInstRangeMin2] = useState<any>("");
   const [instRangeMax2, setInstRangeMax2] = useState<any>("");
   const [instUnit2, setInstUnit2] = useState<any>("");
@@ -2011,6 +2021,7 @@ export default function InternalPortal({
       return rawCalDate;
     })();
 
+    const resolvedAdminProtocol = resolveInstrumentCommunicationProtocol(activeReport, instrument);
     setAdminCorrectionTarget(instrument);
     setAdminCorrectionForm({
       reportId: activeReport?.id || "",
@@ -2020,6 +2031,8 @@ export default function InternalPortal({
       model: instrument.model || "",
       serialNumber: instrument.serialNumber || "",
       instrumentTechnology: resolveInstrumentTechnology(activeReport, instrument),
+      communicationProtocol: resolvedAdminProtocol.protocol || "Não informado",
+      communicationProtocolOther: resolvedAdminProtocol.protocolOther || "",
       calibrationDate: normalizedCalDate,
       initialCalibrationDate: normalizedCalDate,
       calibrationDateEvidence:
@@ -2249,6 +2262,14 @@ export default function InternalPortal({
         return;
       }
     }
+    const rawAdminProtocol = normalizeCommunicationProtocolOption(
+      adminCorrectionForm.communicationProtocol || "Não informado",
+    );
+    const rawAdminProtocolOther = String(adminCorrectionForm.communicationProtocolOther || "").trim();
+    if (rawAdminProtocol === "Outro" && !rawAdminProtocolOther) {
+      setAdminCorrectionError("Informe a descrição personalizada quando o Protocolo de Comunicação for 'Outro'.");
+      return;
+    }
     setAdminCorrectionSaving(true);
     setAdminCorrectionError("");
     try {
@@ -2259,6 +2280,8 @@ export default function InternalPortal({
         model: String(adminCorrectionForm.model || ""),
         serialNumber: String(adminCorrectionForm.serialNumber || ""),
         instrumentTechnology: String(adminCorrectionForm.instrumentTechnology || "Não informado"),
+        communicationProtocol: rawAdminProtocol,
+        communicationProtocolOther: rawAdminProtocol === "Outro" ? rawAdminProtocolOther : "",
         calibrationProcedure: String(adminCorrectionForm.calibrationProcedure || "").trim(),
         calibrationProcedureRevision: String(adminCorrectionForm.calibrationProcedureRevision || "").trim(),
         metrologicalNorm: String(adminCorrectionForm.metrologicalNorm || "").trim(),
@@ -6786,6 +6809,21 @@ Status atual: ${e.status}.`,
         );
         return;
       }
+      const trimmedNewProtocol = String(instCommunicationProtocol || "").trim();
+      if (!trimmedNewProtocol) {
+        setInstFormError(
+          "Selecione o Protocolo de Comunicação do instrumento (caso não possua ou não se aplique, selecione 'Não aplicável', 'Sem comunicação digital' ou 'Não informado').",
+        );
+        return;
+      }
+      const normalizedNewProtocol = normalizeCommunicationProtocolOption(trimmedNewProtocol);
+      const trimmedNewProtocolOther = String(instCommunicationProtocolOther || "").trim();
+      if (normalizedNewProtocol === "Outro" && !trimmedNewProtocolOther) {
+        setInstFormError(
+          "Informe a descrição personalizada para o Protocolo de Comunicação quando a opção 'Outro' for selecionada.",
+        );
+        return;
+      }
       const newInst = await onAddInstrument({
         clientId: instClientId,
         category: instCategory as any,
@@ -6802,6 +6840,10 @@ Status atual: ${e.status}.`,
           : {}),
         typeSpec: detectedTypeForNew,
         instrumentTechnology: instTechnology || "Não informado",
+        communicationProtocol: normalizedNewProtocol,
+        ...(normalizedNewProtocol === "Outro" && trimmedNewProtocolOther
+          ? { communicationProtocolOther: trimmedNewProtocolOther }
+          : {}),
         mpe: Number(instMpe) || 1.0,
         rangeMin:
           instRangeMin !== "" && !isNaN(Number(String(instRangeMin).replace(",", ".")))
@@ -6880,6 +6922,8 @@ Status atual: ${e.status}.`,
       setInstModel("");
       setInstSerial("");
       setInstTechnology("Não informado");
+      setInstCommunicationProtocol("");
+      setInstCommunicationProtocolOther("");
       setInstRangeMin("");
       setInstRangeMax("");
       setInstUnit("");
@@ -7961,6 +8005,8 @@ Status atual: ${e.status}.`,
           emitterUser: currentUser?.name || 'Sistema',
           instrumentType: selectedInstrumentType,
           instrumentTechnology: resolveInstrumentTechnology(null, activeInst),
+          communicationProtocol: resolveInstrumentCommunicationProtocol(null, activeInst).protocol || undefined,
+          communicationProtocolOther: resolveInstrumentCommunicationProtocol(null, activeInst).protocolOther || undefined,
           metrologicalNorm: resolvedBenchNorm,
           calibrationMethodDescription: buildDefaultCalibrationMethodDescription({
             instrumentType: selectedInstrumentType,

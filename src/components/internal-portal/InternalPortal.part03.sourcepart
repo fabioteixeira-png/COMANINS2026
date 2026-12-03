@@ -4836,6 +4836,14 @@
                                 <span className="font-bold">Tipo:</span>{" "}
                                 {resolveInstrumentTechnology(report, inst)}
                               </p>
+                              {(() => {
+                                const pTxt = formatCertificateCommunicationProtocol(report, inst);
+                                return pTxt ? (
+                                  <p>
+                                    <span className="font-bold">Protocolo de Comunicação:</span> {pTxt}
+                                  </p>
+                                ) : null;
+                              })()}
                               <p>
                                 <span className="font-bold">Faixa Nominal:</span>{" "}
                                 {isCertManovacuometro ? certRangeMin : inst.rangeMin}{" "}
