@@ -2249,6 +2249,11 @@
                               standards: selectedStdsForLiveEval,
                               selectedPressureProfileId: benchSelectedPressureProfileId || undefined,
                               selectedElectricalProfileId: benchSelectedElectricalProfileId || undefined,
+                              fieldEnvironmentalContext: {
+                                isFieldCalibration: isFieldCalibrationModality(benchCalibrationLocation),
+                                reportTemperatureC: parseOptionalFiniteNumber(benchTemperature),
+                                reportHumidityPct: parseOptionalFiniteNumber(benchHumidity),
+                              },
                             });
 
                             const updateTxField = (
@@ -4931,9 +4936,14 @@
                               <span className="font-bold">
                                 Local de calibração:
                               </span>{" "}
-                              {resolveEffectiveCalibrationLocation({
+                              {formatCertificateCalibrationLocationDisplay({
                                 report,
                                 instrument: inst,
+                                client,
+                                racSnapshot:
+                                  certViewEligibility.fieldRacMatch?.snapshot ||
+                                  report?.fieldEnvironmentalSnapshot ||
+                                  null,
                               })}
                             </p>
                           </div>
@@ -5061,62 +5071,63 @@
                             <p className="font-bold text-sm uppercase mb-1">
                               7. Equipamentos Auxiliares e Padrões:
                             </p>
-                            <div className="pl-4 space-y-0.5 font-mono text-[10px]">
-                              {report?.referenceStandards &&
-                              report.referenceStandards.length > 0 ? (
-                                report.referenceStandards.map(
-                                  (std: ReferenceStandard, idx: number) => {
-                                    const fmtStd = formatStandardForCertificateSection7(
-                                      std,
-                                      {
-                                        instrumentType: certificateInstrumentType,
-                                        report,
-                                        instrument: inst,
-                                      },
-                                    );
+                            <div className="pl-4 space-y-1 font-mono text-[10px]">
+                              {(() => {
+                                const stdList =
+                                  report?.referenceStandards && report.referenceStandards.length > 0
+                                    ? report.referenceStandards
+                                    : referenceStandards && referenceStandards.length > 0
+                                      ? referenceStandards.slice(0, 3)
+                                      : [];
+                                if (stdList.length === 0) {
+                                  return (
+                                    <p className="text-slate-500 italic">
+                                      Nenhum padrão de referência específico registrado nesta calibração.
+                                    </p>
+                                  );
+                                }
+                                return stdList.map((std: ReferenceStandard, idx: number) => {
+                                  const slot = String.fromCharCode(65 + idx);
+                                  const fmtStd = formatStandardForCertificateSection7(std, {
+                                    instrumentType: certificateInstrumentType,
+                                    report,
+                                    instrument: inst,
+                                    slotLabel: slot,
+                                  });
+                                  if (fmtStd.isStructuredMultifunctional) {
                                     return (
-                                      <p key={std.id || idx}>
-                                        <span className="font-bold">
-                                          Padrão {String.fromCharCode(65 + idx)}:
-                                        </span>{" "}
-                                        {fmtStd.identificationTitle} — Cert.: {fmtStd.certificateLabel} — {fmtStd.labAndValidityLabel}
-                                        {fmtStd.usedChannelsSummary ? ` (${fmtStd.usedChannelsSummary})` : ""}
-                                      </p>
-                                    );
-                                  },
-                                )
-                              ) : referenceStandards &&
-                                referenceStandards.length > 0 ? (
-                                referenceStandards
-                                  .slice(0, 3)
-                                  .map(
-                                    (std: ReferenceStandard, idx: number) => {
-                                      const fmtStd = formatStandardForCertificateSection7(
-                                        std,
-                                        {
-                                          instrumentType: certificateInstrumentType,
-                                          report,
-                                          instrument: inst,
-                                        },
-                                      );
-                                      return (
-                                        <p key={std.id || idx}>
-                                          <span className="font-bold">
-                                            Padrão {String.fromCharCode(65 + idx)}
-                                            :
-                                          </span>{" "}
-                                          {fmtStd.identificationTitle} — Cert.: {fmtStd.certificateLabel} — {fmtStd.labAndValidityLabel}
-                                          {fmtStd.usedChannelsSummary ? ` (${fmtStd.usedChannelsSummary})` : ""}
+                                      <div key={std.id || idx} className="space-y-0.5">
+                                        <p className="font-bold">
+                                          Padrão {slot} — {fmtStd.tag}
                                         </p>
-                                      );
-                                    },
-                                  )
-                              ) : (
-                                <p className="text-slate-500 italic">
-                                  Nenhum padrão de referência específico
-                                  registrado nesta calibração.
-                                </p>
-                              )}
+                                        <p>
+                                          {fmtStd.equipmentTitle} | Número de série: {fmtStd.serialNumber}
+                                        </p>
+                                        {fmtStd.usedFunctionsList && fmtStd.usedFunctionsList.length > 0 && (
+                                          <div>
+                                            <p className="font-bold">Funções utilizadas:</p>
+                                            <ul className="list-disc pl-4">
+                                              {fmtStd.usedFunctionsList.map((fn, fIdx) => (
+                                                <li key={fIdx}>{fn}</li>
+                                              ))}
+                                            </ul>
+                                          </div>
+                                        )}
+                                        <p>
+                                          Laboratório: {fmtStd.laboratory} | Validade interna: {fmtStd.internalValidity}
+                                        </p>
+                                      </div>
+                                    );
+                                  }
+                                  return (
+                                    <p key={std.id || idx}>
+                                      <span className="font-bold">Padrão {slot}:</span>{" "}
+                                      {fmtStd.identificationTitle} — Cert.: {fmtStd.certificateLabel} — {fmtStd.labAndValidityLabel}
+                                      {fmtStd.usedChannelsSummary ? ` (${fmtStd.usedChannelsSummary})` : ""}
+                                    </p>
+                                  );
+                                });
+                              })()}
                             </div>
                           </div>
 
@@ -5232,6 +5243,9 @@
                                     report?.calibrationRangeMax !== undefined && !isNaN(Number(report.calibrationRangeMax))
                                       ? Number(report.calibrationRangeMax)
                                       : Number(inst.rangeMax) || 0;
+                                  const isFieldCertTx = isFieldCalibrationModality(
+                                    resolveEffectiveCalibrationLocation({ report, instrument: inst }),
+                                  );
                                   const certTxEval = hasPersistedTx
                                     ? null
                                     : evaluateTransmitterCalibrationCurve({
@@ -5242,7 +5256,7 @@
                                         outputSignal: report?.outputSignal || inst.outputSignal,
                                         mpePercent: Number(report?.mpe ?? inst.mpe ?? 0.5),
                                         subdivision: report?.subdivision ?? inst.subdivision,
-                                        configuredCycleCount: report?.transmitterCycleCount,
+                                        configuredCycleCount: resolveExecutedTransmitterCycleCount(report),
                                         enforceConfiguredCycles: false,
                                         standards:
                                           report?.referenceStandards && report.referenceStandards.length > 0
@@ -5250,53 +5264,73 @@
                                             : referenceStandards,
                                         selectedPressureProfileId: report?.selectedPressureProfileId,
                                         selectedElectricalProfileId: report?.selectedElectricalProfileId,
+                                        fieldEnvironmentalContext: {
+                                          isFieldCalibration: isFieldCertTx,
+                                          rac: certViewEligibility.fieldRacMatch?.rac || null,
+                                          snapshot:
+                                            certViewEligibility.fieldRacMatch?.snapshot ||
+                                            report?.fieldEnvironmentalSnapshot ||
+                                            null,
+                                          reportTemperatureC: report?.temperature,
+                                          reportHumidityPct: report?.humidity,
+                                        },
                                       });
                                   const txPoints = hasPersistedTx ? rawTxPoints : (certTxEval?.points || rawTxPoints);
-                                  const executedCycles =
-                                    report?.transmitterCycleCount ??
-                                    certTxEval?.executedCycleCount ??
-                                    (rawTxPoints.some((p: any) => p.measuredMaAsc2 !== undefined && p.measuredMaAsc2 !== "") ? 2 : 1);
+                                  const executedCycles = resolveExecutedTransmitterCycleCount(
+                                    report,
+                                    certTxEval?.executedCycleCount,
+                                  );
                                   const maxHystVal =
-                                    report?.maxHysteresis !== undefined
+                                    hasPersistedTx && report?.maxHysteresis !== undefined
                                       ? Number(report.maxHysteresis)
-                                      : certTxEval?.maxHysteresis ?? 0;
+                                      : certTxEval?.maxHysteresis ?? Number(report?.maxHysteresis || 0);
                                   const maxHystPctVal =
-                                    report?.maxHysteresisPercent !== undefined
+                                    hasPersistedTx && report?.maxHysteresisPercent !== undefined
                                       ? Number(report.maxHysteresisPercent)
-                                      : certTxEval?.maxHysteresisPercent ?? 0;
+                                      : certTxEval?.maxHysteresisPercent ?? Number(report?.maxHysteresisPercent || 0);
                                   const maxRepVal =
-                                    report?.maxRepeatability !== undefined
+                                    hasPersistedTx && report?.maxRepeatability !== undefined
                                       ? Number(report.maxRepeatability)
-                                      : certTxEval?.maxRepeatability ?? 0;
+                                      : certTxEval?.maxRepeatability ?? Number(report?.maxRepeatability || 0);
                                   const maxRepPctVal =
-                                    report?.maxRepeatabilityPercent !== undefined
+                                    hasPersistedTx && report?.maxRepeatabilityPercent !== undefined
                                       ? Number(report.maxRepeatabilityPercent)
-                                      : certTxEval?.maxRepeatabilityPercent ?? 0;
+                                      : certTxEval?.maxRepeatabilityPercent ?? Number(report?.maxRepeatabilityPercent || 0);
                                   const domUVal =
+                                    hasPersistedTx &&
                                     report?.maxExpandedUncertainty !== undefined &&
                                     Number(report.maxExpandedUncertainty) > 0
                                       ? Number(report.maxExpandedUncertainty)
-                                      : certTxEval?.maxExpandedUncertainty ?? 0;
+                                      : certTxEval?.maxExpandedUncertainty ?? Number(report?.maxExpandedUncertainty || 0);
                                   const domKVal =
+                                    hasPersistedTx &&
                                     report?.coverageFactorK !== undefined &&
                                     Number(report.coverageFactorK) > 0
                                       ? Number(report.coverageFactorK)
-                                      : certTxEval?.dominantCoverageFactorK ?? 2.0;
+                                      : certTxEval?.dominantCoverageFactorK ?? Number(report?.coverageFactorK || 2.0);
                                   const covProbVal =
                                     report?.coverageProbabilityPercent ??
                                     certTxEval?.coverageProbabilityPercent ??
                                     95.45;
                                   const mpeVal = Number(report?.mpe ?? inst.mpe ?? 0.5);
-                                  const mpeAbsMa = ((mpeVal / 100) * sigCfg.span).toFixed(3).replace(".", ",");
+                                  const mpeAbsMa = formatNumberPtBr((mpeVal / 100) * sigCfg.span, 3);
                                   const mfrClass =
                                     report?.manufacturerAccuracyClass ||
                                     (inst as any)?.manufacturerAccuracyClass;
+                                  const stdPvUnit = standardizeMetrologicalUnitDisplay(inst.unit) || inst.unit;
+                                  const resolvedNominalPvs = txPoints.map((tp: any) =>
+                                    resolveTransmitterNominalPv(tp, minPvCert, maxPvCert),
+                                  );
+                                  const pvDecimals = getTransmitterNominalPvDecimalPlaces(
+                                    resolvedNominalPvs,
+                                    report?.subdivision ?? inst.subdivision,
+                                  );
 
                                   return (
                                     <div className="space-y-2.5 text-[10px]">
                                       <div className="grid grid-cols-2 gap-x-6 gap-y-1 border border-slate-300 p-2">
                                         <p><span className="font-bold">Sinal de Saída:</span> {report?.outputSignal || inst.outputSignal || "4 a 20 mA DC (HART)"}</p>
-                                        <p><span className="font-bold">Limites e Span Elétrico:</span> {sigCfg.label}</p>
+                                        <p><span className="font-bold">Limites e Span Elétrico:</span> {sigCfg.label.replace(/\./g, ",")}</p>
                                         <p>
                                           <span className="font-bold">Critério de aceitação adotado:</span>{" "}
                                           ±{String(mpeVal).replace(".", ",")}% do span
@@ -5308,17 +5342,17 @@
                                         </p>
                                       </div>
 
-                                      {/* Tabela Principal do Certificado do Transmissor (Seção 7) */}
+                                      {/* Tabela Principal do Certificado do Transmissor */}
                                       <table className="w-full text-center border-collapse text-[9.5px]">
                                         <thead>
                                           <tr className="bg-slate-100 font-bold border border-slate-300">
                                             <th className="p-1 border border-slate-300">% Faixa</th>
-                                            <th className="p-1 border border-slate-300">Variável de Processo ({inst.unit})</th>
+                                            <th className="p-1 border border-slate-300">Variável de Processo ({stdPvUnit})</th>
                                             <th className="p-1 border border-slate-300">Saída Esperada ({sigCfg.unit})</th>
                                             <th className="p-1 border border-slate-300">Média Ascendente ({sigCfg.unit})</th>
                                             <th className="p-1 border border-slate-300">Média Descendente ({sigCfg.unit})</th>
                                             <th className="p-1 border border-slate-300">Média Geral ({sigCfg.unit})</th>
-                                            <th className="p-1 border border-slate-300">Erro Absoluto ({sigCfg.unit})</th>
+                                            <th className="p-1 border border-slate-300">Erro ({sigCfg.unit})</th>
                                             <th className="p-1 border border-slate-300">Erro (% Span)</th>
                                             <th className="p-1 border border-slate-300">Incerteza Expandida U ({sigCfg.unit})</th>
                                             <th className="p-1 border border-slate-300">Resultado</th>
@@ -5326,6 +5360,8 @@
                                         </thead>
                                         <tbody>
                                           {txPoints.map((tp: any, idx: number) => {
+                                            const nomPv = resolvedNominalPvs[idx];
+                                            const expMa = Number(tp.expectedMa ?? 0);
                                             const meanAsc =
                                               tp.meanAscending !== undefined
                                                 ? Number(tp.meanAscending)
@@ -5346,7 +5382,7 @@
                                                 : tp.avgMa !== undefined
                                                   ? Number(tp.avgMa)
                                                   : hasA && hasD
-                                                    ? (meanAsc + meanDesc) / 2
+                                                    ? roundHalfUp((meanAsc + meanDesc) / 2, 4)
                                                     : hasA
                                                       ? meanAsc
                                                       : hasD
@@ -5355,11 +5391,11 @@
                                             const err =
                                               tp.errMa !== undefined
                                                 ? Number(tp.errMa)
-                                                : Number((meanGeneral - Number(tp.expectedMa || 0)).toFixed(3));
+                                                : roundHalfUp(meanGeneral - expMa, 4);
                                             const errPct =
                                               tp.errPercentSpan !== undefined
                                                 ? Number(tp.errPercentSpan)
-                                                : Number(((err / sigCfg.span) * 100).toFixed(2));
+                                                : roundHalfUp((err / sigCfg.span) * 100, 2);
                                             const pointU =
                                               tp.expandedUncertainty !== undefined &&
                                               Number.isFinite(Number(tp.expandedUncertainty))
@@ -5380,15 +5416,15 @@
                                             return (
                                               <tr key={idx}>
                                                 <td className="p-1 border border-slate-300 font-bold">{tp.percent}%</td>
-                                                <td className="p-1 border border-slate-300 font-bold">{tp.nominalPv} {inst.unit}</td>
-                                                <td className="p-1 border border-slate-300">{Number(tp.expectedMa || 0).toFixed(3)}</td>
-                                                <td className="p-1 border border-slate-300">{hasA ? meanAsc.toFixed(3) : "-"}</td>
-                                                <td className="p-1 border border-slate-300">{hasD ? meanDesc.toFixed(3) : "-"}</td>
-                                                <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? meanGeneral.toFixed(3) : "-"}</td>
-                                                <td className="p-1 border border-slate-300">{hasA || hasD ? `${err > 0 ? "+" : ""}${err.toFixed(3)}` : "-"}</td>
-                                                <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? `${errPct > 0 ? "+" : ""}${errPct.toFixed(2)}%` : "-"}</td>
+                                                <td className="p-1 border border-slate-300 font-bold">{formatNumberPtBr(nomPv, pvDecimals)} {stdPvUnit}</td>
+                                                <td className="p-1 border border-slate-300">{formatNumberPtBr(expMa, 3)}</td>
+                                                <td className="p-1 border border-slate-300">{hasA ? formatNumberPtBr(meanAsc, 3) : "-"}</td>
+                                                <td className="p-1 border border-slate-300">{hasD ? formatNumberPtBr(meanDesc, 3) : "-"}</td>
+                                                <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? formatNumberPtBr(meanGeneral, 3) : "-"}</td>
+                                                <td className="p-1 border border-slate-300">{hasA || hasD ? formatNumberPtBr(err, 3, { signed: true }) : "-"}</td>
+                                                <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? `${formatNumberPtBr(errPct, 2, { signed: true })}%` : "-"}</td>
                                                 <td className="p-1 border border-slate-300 font-mono">
-                                                  ±{Number(pointU || 0).toFixed(3)} (k={Number(pointK || 2).toFixed(2).replace(".", ",")})
+                                                  ±{formatNumberPtBr(pointU || 0, 3)} (k={formatNumberPtBr(pointK || 2, 2)})
                                                 </td>
                                                 <td className="p-1 border border-slate-300 font-bold">{pass === false ? "NÃO CONFORME" : "CONFORME"}</td>
                                               </tr>
@@ -5397,33 +5433,33 @@
                                         </tbody>
                                       </table>
 
-                                      {/* Seção Complementar Obrigatória do Certificado do Transmissor (Seção 7) */}
+                                      {/* Seção Complementar Obrigatória do Certificado do Transmissor */}
                                       <div className="border border-slate-300 p-2 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1 bg-slate-50/40 text-[9.5px]">
                                         <p>
                                           <span className="font-bold">Quantidade de ciclos executados:</span>{" "}
                                           {executedCycles}{" "}
                                           {executedCycles === 1
-                                            ? "ciclo (Asc./Desc.)"
-                                            : "ciclos completos (Asc./Desc.)"}
+                                            ? "ciclo completo (Ascendente e Descendente)"
+                                            : "ciclos completos (Ascendente e Descendente)"}
                                         </p>
                                         <p>
                                           <span className="font-bold">Histerese máxima:</span>{" "}
-                                          {maxHystVal.toFixed(3)} {sigCfg.unit}
+                                          {formatNumberPtBr(maxHystVal, 3)} {sigCfg.unit}
                                         </p>
                                         <p>
                                           <span className="font-bold">Histerese percentual:</span>{" "}
-                                          {maxHystPctVal.toFixed(2)}% Span
+                                          {formatNumberPtBr(maxHystPctVal, 2)}% Span
                                         </p>
                                         <p>
                                           <span className="font-bold">Repetibilidade máxima:</span>{" "}
                                           {executedCycles >= 2
-                                            ? `${maxRepVal.toFixed(3)} ${sigCfg.unit}`
+                                            ? `${formatNumberPtBr(maxRepVal, 3)} ${sigCfg.unit}`
                                             : `0,000 ${sigCfg.unit} (1 ciclo)`}
                                         </p>
                                         <p>
                                           <span className="font-bold">Repetibilidade percentual:</span>{" "}
                                           {executedCycles >= 2
-                                            ? `${maxRepPctVal.toFixed(2)}% Span`
+                                            ? `${formatNumberPtBr(maxRepPctVal, 2)}% Span`
                                             : "0,00% Span (1 ciclo)"}
                                         </p>
                                         <p>
@@ -5432,7 +5468,7 @@
                                         </p>
                                         <p className="col-span-2 sm:col-span-3">
                                           <span className="font-bold">Fator de abrangência (k):</span>{" "}
-                                          k = {domKVal.toFixed(2).replace(".", ",")} (correspondente à maior incerteza expandida U = ±{domUVal.toFixed(3)} {sigCfg.unit}, calculada por ponto via Welch-Satterthwaite)
+                                          k = {formatNumberPtBr(domKVal, 2)} (correspondente à maior incerteza expandida U = ±{formatNumberPtBr(domUVal, 3)} {sigCfg.unit}, calculada por ponto via Welch-Satterthwaite)
                                         </p>
                                       </div>
                                     </div>

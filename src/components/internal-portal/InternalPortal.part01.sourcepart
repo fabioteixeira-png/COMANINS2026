@@ -274,8 +274,15 @@ import {
   buildDefaultCalibrationMethodDescription,
   formatCertificateCalibrationDateDisplay,
   formatCertificateIssuedDateDisplay,
+  formatCertificateCalibrationLocationDisplay,
   hasPersistedTransmitterCurveEvaluation,
   formatStandardForCertificateSection7,
+  roundHalfUp,
+  formatNumberPtBr,
+  standardizeMetrologicalUnitDisplay,
+  resolveTransmitterNominalPv,
+  getTransmitterNominalPvDecimalPlaces,
+  resolveExecutedTransmitterCycleCount,
   FieldEnvironmentalRecord,
   RAC_DEFAULT_INITIAL_TIME,
   RAC_DEFAULT_FINAL_TIME,
@@ -3007,8 +3014,8 @@ export default function InternalPortal({
 
     const prevList = Array.isArray(existingPoints) ? existingPoints : [];
     return pcts.map((pct, idx) => {
-      const nominalPv = Number((minVal + (span * pct) / 100).toFixed(2));
-      const expectedMa = Number((sigCfg.zero + (sigCfg.span * pct) / 100).toFixed(3));
+      const nominalPv = Number((minVal + (span * pct) / 100).toFixed(6));
+      const expectedMa = Number((sigCfg.zero + (sigCfg.span * pct) / 100).toFixed(4));
       const prevMatch =
         prevList.find((p) => Number(p?.percent) === Number(pct)) ||
         (prevList.length === pcts.length ? prevList[idx] : null);
@@ -7950,6 +7957,24 @@ Status atual: ${e.status}.`,
             benchCalibrationRangeMax !== "" && !isNaN(Number(benchCalibrationRangeMax))
               ? Number(benchCalibrationRangeMax)
               : Number(activeInst?.rangeMax) || 0;
+          const isFieldModalityBench = isFieldCalibrationModality(benchCalibrationLocation);
+          const instClientBench = clients.find((c) => c.id === activeInst?.clientId);
+          const effFieldDateBench =
+            normalizeDateIsoOnly(benchCalibrationDate) || getCurrentBahiaDateIso();
+          const benchRacMatchForTx =
+            isFieldModalityBench && benchEnvironmentalStatus !== "not_required"
+              ? matchFieldEnvironmentalRecordForCalibration({
+                  instrument: activeInst,
+                  fieldEnvironmentalRecords,
+                  client: instClientBench,
+                  explicitServiceDate: effFieldDateBench,
+                  explicitUnitId: benchOperationalUnitId,
+                  explicitUnitName: benchOperationalUnitName,
+                  explicitPeriodStart: benchFieldPeriodStart,
+                  explicitPeriodEnd: benchFieldPeriodEnd,
+                  explicitRacId: benchSelectedRacId,
+                })
+              : null;
           computedTxEval = evaluateTransmitterCalibrationCurve({
             points: benchTransmitterPoints,
             pvMin: minRaw,
@@ -7963,6 +7988,13 @@ Status atual: ${e.status}.`,
             standards: selectedStandards,
             selectedPressureProfileId: benchSelectedPressureProfileId || undefined,
             selectedElectricalProfileId: benchSelectedElectricalProfileId || undefined,
+            fieldEnvironmentalContext: {
+              isFieldCalibration: isFieldModalityBench,
+              rac: benchRacMatchForTx?.rac || null,
+              snapshot: benchRacMatchForTx?.snapshot || null,
+              reportTemperatureC: parseOptionalFiniteNumber(benchTemperature),
+              reportHumidityPct: parseOptionalFiniteNumber(benchHumidity),
+            },
           });
           if (computedTxEval.uncertaintyBudgetComplete === false) {
             setBenchSubmitting(false);
@@ -7995,7 +8027,16 @@ Status atual: ${e.status}.`,
           client: clients.find((c) => c.id === activeInst?.clientId),
           explicitProcedure: benchCalibrationProcedure,
         });
-        const resolvedBenchNorm = normInfo ? normInfo.code : "ABNT NBR 14105-1";
+        const resolvedBenchNorm =
+          selectedInstrumentType === "transmissor"
+            ? resolveTransmitterNormativeReferences({
+                pvUnit: activeInst?.unit,
+                category: activeInst?.category,
+                explicitNorm: normInfo?.code,
+              }).defaultNorm
+            : normInfo
+              ? normInfo.code
+              : "ABNT NBR 14105-1";
         await onSaveCalibration({
           instrumentId: selectedInstId,
           technicianName: benchTechnician,
@@ -8011,6 +8052,7 @@ Status atual: ${e.status}.`,
           calibrationMethodDescription: buildDefaultCalibrationMethodDescription({
             instrumentType: selectedInstrumentType,
             instrument: activeInst,
+            cycleCount: selectedInstrumentType === "transmissor" ? benchTransmitterCycleCount : undefined,
             procedure: resolvedBenchProcedure,
             normativeRef: resolvedBenchNorm,
             fallbackMethodology: normInfo?.methodology,
@@ -8034,6 +8076,7 @@ Status atual: ${e.status}.`,
           uncertaintyBudgetBlockReason: computedTxEval?.missingStandardUncertaintyWarning,
           usedPressureProfileSnapshot: computedTxEval?.selectedPressureProfile || undefined,
           usedElectricalProfileSnapshot: computedTxEval?.selectedElectricalProfile || undefined,
+          fieldEnvironmentalUncertaintyMemory: computedTxEval?.fieldEnvironmentalUncertaintyMemory,
           transmitterCycleCount:
             selectedInstrumentType === "transmissor" ? benchTransmitterCycleCount : undefined,
           maxHysteresis: computedTxEval?.maxHysteresis,
