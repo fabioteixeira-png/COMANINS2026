@@ -102,6 +102,7 @@ import {
   fetchCorporateFileBlobUrl,
   openCorporateFile,
   downloadCorporateFile,
+  recordCertificateFirstIssuance,
 } from "../lib/firebase";
 import {
   compressMultipleImages,
@@ -257,6 +258,17 @@ import {
   resolveElectricalProfileForSignal,
   evaluateTransmitterCalibrationCurve,
   buildBpc07036StandardPayloadFromJson,
+  INSTRUMENT_TECHNOLOGY_OPTIONS,
+  InstrumentTechnology,
+  TRANSMITTER_NORMATIVE_REFERENCE_OPTIONS,
+  resolveInstrumentTechnology,
+  formatCertificateToleranceMpe,
+  resolveTransmitterNormativeReferences,
+  buildDefaultCalibrationMethodDescription,
+  formatCertificateCalibrationDateDisplay,
+  formatCertificateIssuedDateDisplay,
+  hasPersistedTransmitterCurveEvaluation,
+  formatStandardForCertificateSection7,
 } from "../types";
 import ComaninsLogo from "./ComaninsLogo";
 import EmployeeManagement from "./EmployeeManagement";
@@ -752,15 +764,15 @@ export const METROLOGICAL_NORMS_INFO: Record<
   },
   transmissor: {
     name: "Transmissor de Pressão / Temperatura (4-20 mA)",
-    code: "IEC 60770-1 / OIML R 115",
+    code: "IEC 62828-1 / IEC 62828-2 / JCGM 100 (GUM)",
     description:
-      "Avaliação Metrológica e Ensaio de Desempenho para Transmissores Industriais",
+      "Avaliação Metrológica e Ensaio de Desempenho para Transmissores Industriais de Processo",
     badgeBg: "bg-purple-100 border-purple-300",
     badgeText: "text-purple-800",
     defaultSensor: "Piezoresistivo / Capacitivo / Pt100",
     defaultSignal: "4 a 20 mA DC (Com Protocolo HART)",
     methodology:
-      "Calibração realizada conforme norma IEC 60770 com aplicação da variável de processo (PV) e medição direta da corrente elétrica de saída (4 a 20 mA DC em 0 a 100% da faixa).",
+      "Calibração por aplicação controlada da variável de processo e medição simultânea do sinal elétrico de saída (4 a 20 mA), em pontos distribuídos ao longo da faixa calibrada, em ciclos ascendentes e descendentes, por comparação com padrão(ões) rastreável(is).",
   },
   pressostato: {
     name: "Pressostato (Chave de Comutação por Pressão)",
@@ -932,7 +944,8 @@ const INSTRUMENT_SHEET_FIELDS: Array<{ key: string; label: string }> = [
   { key: 'model', label: 'Modelo' },
   { key: 'serialNumber', label: 'Nº de Série' },
   { key: 'category', label: 'Categoria' },
-  { key: 'typeSpec', label: 'Tipo do Instrumento' },
+  { key: 'typeSpec', label: 'Tipo do Instrumento (Método)' },
+  { key: 'instrumentTechnology', label: 'Tipo / Tecnologia do Instrumento' },
   { key: 'metrologicalNorm', label: 'Norma Metrológica' },
   { key: 'sensorType', label: 'Tipo de Sensor' },
   { key: 'outputSignal', label: 'Sinal de Saída' },
@@ -1334,6 +1347,7 @@ export default function InternalPortal({
   const [instAccuracyClass, setInstAccuracyClass] = useState<any>("A1");
   const [instSubdivision, setInstSubdivision] = useState<any>("");
   const [instTypeSpec, setInstTypeSpec] = useState<any>("manometro");
+  const [instTechnology, setInstTechnology] = useState<InstrumentTechnology>("Não informado");
   const [instRangeMin2, setInstRangeMin2] = useState<any>("");
   const [instRangeMax2, setInstRangeMax2] = useState<any>("");
   const [instUnit2, setInstUnit2] = useState<any>("");
@@ -1864,6 +1878,16 @@ export default function InternalPortal({
       );
     }
 
+    try {
+      await recordCertificateFirstIssuance(
+        instId,
+        activeReport?.id,
+        currentUser?.name || currentUser?.username || "Sistema",
+      );
+    } catch (issueErr) {
+      console.warn("Não foi possível registrar timestamp inicial de emissão do certificado:", issueErr);
+    }
+
     // Equipamentos pertencentes à frota/estoque operacional configurado ficam
     // disponíveis na prateleira após a emissão. Demais clientes seguem o fluxo
     // tradicional de devolução/retirada.
@@ -1930,13 +1954,76 @@ export default function InternalPortal({
       alert("Somente o Administrador pode realizar correções após a calibração.");
       return;
     }
+    const instrumentReports = reports
+      .filter((r: any) => r.instrumentId === instrument.id && !r.isDeleted)
+      .sort((a: any, b: any) =>
+        String(b.date || b.createdAt || b.id || "").localeCompare(
+          String(a.date || a.createdAt || a.id || ""),
+        ),
+      );
+    const activeReport = instrumentReports[0] || null;
+    const detectedType = detectInstrumentType(instrument);
+    const instClient = clients.find((c: any) => c.id === instrument.clientId);
+    const effectiveProc = resolveCalibrationProcedure({
+      instrumentType: detectedType,
+      instrument,
+      client: instClient,
+      explicitProcedure:
+        activeReport?.calibrationProcedure || instrument.calibrationProcedure,
+    });
+    const defaultNorm =
+      activeReport?.metrologicalNorm ||
+      instrument.metrologicalNorm ||
+      METROLOGICAL_NORMS_INFO[detectedType]?.code ||
+      "";
+    const resolvedMethodDesc = buildDefaultCalibrationMethodDescription({
+      instrumentType: detectedType,
+      report: activeReport,
+      instrument,
+      procedure: effectiveProc,
+      normativeRef: defaultNorm,
+      fallbackMethodology: METROLOGICAL_NORMS_INFO[detectedType]?.methodology,
+    });
+    const rawCalDate = String(
+      activeReport?.calibrationDate ||
+        activeReport?.date ||
+        instrument.lastCalibrationDate ||
+        "",
+    ).trim();
+    const normalizedCalDate = (() => {
+      const dmy = rawCalDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+      const ymd = rawCalDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (ymd) return `${ymd[1]}-${ymd[2]}-${ymd[3]}`;
+      return rawCalDate;
+    })();
+
     setAdminCorrectionTarget(instrument);
     setAdminCorrectionForm({
+      reportId: activeReport?.id || "",
       tag: instrument.tag || "",
       description: instrument.description || "",
       brand: instrument.brand || "",
       model: instrument.model || "",
       serialNumber: instrument.serialNumber || "",
+      instrumentTechnology: resolveInstrumentTechnology(activeReport, instrument),
+      calibrationDate: normalizedCalDate,
+      initialCalibrationDate: normalizedCalDate,
+      calibrationDateEvidence:
+        activeReport?.calibrationDateEvidence ||
+        instrument.calibrationDateEvidence ||
+        "",
+      calibrationProcedure: effectiveProc,
+      calibrationProcedureRevision:
+        activeReport?.calibrationProcedureRevision ||
+        instrument.calibrationProcedureRevision ||
+        "",
+      metrologicalNorm: defaultNorm,
+      calibrationMethodDescription: resolvedMethodDesc,
+      manufacturerAccuracyClass:
+        activeReport?.manufacturerAccuracyClass ||
+        instrument.manufacturerAccuracyClass ||
+        "",
       material: instrument.material || "",
       conexao: instrument.conexao || "",
       diametro: instrument.diametro || "",
@@ -2133,6 +2220,14 @@ export default function InternalPortal({
         return;
       }
     }
+    const rawCalDate = String(adminCorrectionForm.calibrationDate || "").trim();
+    const initialCalDate = String(adminCorrectionForm.initialCalibrationDate || "").trim();
+    if (rawCalDate && rawCalDate !== initialCalDate) {
+      if (!String(adminCorrectionForm.calibrationDateEvidence || "").trim() || String(adminCorrectionForm.calibrationDateEvidence || "").trim().length < 5) {
+        setAdminCorrectionError("Ao alterar a Data Efetiva de Calibração, informe a evidência documental que comprova a data real do ensaio.");
+        return;
+      }
+    }
     setAdminCorrectionSaving(true);
     setAdminCorrectionError("");
     try {
@@ -2142,6 +2237,12 @@ export default function InternalPortal({
         brand: String(adminCorrectionForm.brand || ""),
         model: String(adminCorrectionForm.model || ""),
         serialNumber: String(adminCorrectionForm.serialNumber || ""),
+        instrumentTechnology: String(adminCorrectionForm.instrumentTechnology || "Não informado"),
+        calibrationProcedure: String(adminCorrectionForm.calibrationProcedure || "").trim(),
+        calibrationProcedureRevision: String(adminCorrectionForm.calibrationProcedureRevision || "").trim(),
+        metrologicalNorm: String(adminCorrectionForm.metrologicalNorm || "").trim(),
+        calibrationMethodDescription: String(adminCorrectionForm.calibrationMethodDescription || "").trim(),
+        manufacturerAccuracyClass: String(adminCorrectionForm.manufacturerAccuracyClass || "").trim(),
         material: String(adminCorrectionForm.material || ""),
         conexao: String(adminCorrectionForm.conexao || ""),
         diametro: String(adminCorrectionForm.diametro || ""),
@@ -2157,6 +2258,10 @@ export default function InternalPortal({
         photoCalibrated: String(adminCorrectionForm.photoCalibrated || ""),
         photoCalibratedPath: String(adminCorrectionForm.photoCalibratedPath || ""),
       };
+      if (rawCalDate) {
+        changes.calibrationDate = rawCalDate;
+        changes.calibrationDateEvidence = String(adminCorrectionForm.calibrationDateEvidence || "").trim();
+      }
       if (rawRangeMin !== "") {
         changes.rangeMin = Number(rawRangeMin.replace(",", "."));
       }
@@ -2171,6 +2276,7 @@ export default function InternalPortal({
             username: currentUser?.username || "",
             password: adminCorrectionPassword,
             reason: adminCorrectionReason.trim(),
+            reportId: adminCorrectionForm.reportId || undefined,
             changes,
           }),
         },
@@ -2184,7 +2290,11 @@ export default function InternalPortal({
           prev && prev.id === payload.instrument.id ? { ...prev, ...payload.instrument } : prev,
         );
       }
-      alert("Correção administrativa salva com sucesso.");
+      const revSuffix =
+        payload?.report?.certificateRevision && Number(payload.report.certificateRevision) > 0
+          ? ` (Certificado atualizado para Revisão ${String(payload.report.certificateRevision).padStart(2, "0")})`
+          : "";
+      alert(`Correção administrativa salva com sucesso${revSuffix}.`);
       closeAdminInstrumentCorrection();
     } catch (error: any) {
       setAdminCorrectionError(error?.message || "Não foi possível salvar a correção administrativa.");
@@ -2778,7 +2888,7 @@ export default function InternalPortal({
         full: 10.0,
         span: 10.0,
         unit: "V",
-        label: "Zero = 0,000 V | Span = 10,000 V",
+        label: "LRV = 0,000 V | URV = 10,000 V | Span = 10,000 V",
       };
     }
     if (s.includes("1 a 5")) {
@@ -2787,7 +2897,7 @@ export default function InternalPortal({
         full: 5.0,
         span: 4.0,
         unit: "V",
-        label: "Zero = 1,000 V | Span = 5,000 V",
+        label: "LRV = 1,000 V | URV = 5,000 V | Span = 4,000 V",
       };
     }
     return {
@@ -2795,7 +2905,7 @@ export default function InternalPortal({
       full: 20.0,
       span: 16.0,
       unit: "mA",
-      label: "Zero = 4,000 mA | Span = 20,000 mA",
+      label: "LRV = 4,000 mA | URV = 20,000 mA | Span = 16,000 mA",
     };
   };
 
@@ -6621,6 +6731,7 @@ Status atual: ${e.status}.`,
           ? { subdivision: parsedNewSubdivision }
           : {}),
         typeSpec: detectedTypeForNew,
+        instrumentTechnology: instTechnology || "Não informado",
         mpe: Number(instMpe) || 1.0,
         rangeMin:
           instRangeMin !== "" && !isNaN(Number(String(instRangeMin).replace(",", ".")))
@@ -6698,6 +6809,7 @@ Status atual: ${e.status}.`,
       setInstBrand("");
       setInstModel("");
       setInstSerial("");
+      setInstTechnology("Não informado");
       setInstRangeMin("");
       setInstRangeMax("");
       setInstUnit("");
@@ -7733,6 +7845,15 @@ Status atual: ${e.status}.`,
             selectedPressureProfileId: benchSelectedPressureProfileId || undefined,
             selectedElectricalProfileId: benchSelectedElectricalProfileId || undefined,
           });
+          if (computedTxEval.uncertaintyBudgetComplete === false) {
+            setBenchSubmitting(false);
+            const blockMsg =
+              computedTxEval.missingStandardUncertaintyWarning ||
+              "Orçamento de incerteza GUM incompleto: confirme os dados metrológicos certificados dos padrões de pressão e elétrico antes de finalizar o certificado definitivo do transmissor.";
+            setBenchErrorMessage(blockMsg);
+            alert(blockMsg);
+            return;
+          }
           computedMaxExpandedUncertainty = computedTxEval.maxExpandedUncertainty;
           computedExpandedUncertaintyPct = computedTxEval.maxExpandedUncertaintyPercentSpan;
           computedCoverageFactorK = computedTxEval.dominantCoverageFactorK;
@@ -7749,6 +7870,13 @@ Status atual: ${e.status}.`,
           selectedInstrumentType === "termometro"
             ? (benchPoints || []).map(({ refAsc3, refDesc3, ...rest }: any) => rest)
             : benchPoints;
+        const resolvedBenchProcedure = resolveCalibrationProcedure({
+          instrumentType: selectedInstrumentType,
+          instrument: activeInst,
+          client: clients.find((c) => c.id === activeInst?.clientId),
+          explicitProcedure: benchCalibrationProcedure,
+        });
+        const resolvedBenchNorm = normInfo ? normInfo.code : "ABNT NBR 14105-1";
         await onSaveCalibration({
           instrumentId: selectedInstId,
           technicianName: benchTechnician,
@@ -7757,7 +7885,15 @@ Status atual: ${e.status}.`,
           signaturePath: techUser.signaturePath,
           emitterUser: currentUser?.name || 'Sistema',
           instrumentType: selectedInstrumentType,
-          metrologicalNorm: normInfo ? normInfo.code : "ABNT NBR 14105-1",
+          instrumentTechnology: resolveInstrumentTechnology(null, activeInst),
+          metrologicalNorm: resolvedBenchNorm,
+          calibrationMethodDescription: buildDefaultCalibrationMethodDescription({
+            instrumentType: selectedInstrumentType,
+            instrument: activeInst,
+            procedure: resolvedBenchProcedure,
+            normativeRef: resolvedBenchNorm,
+            fallbackMethodology: normInfo?.methodology,
+          }),
           sensorType: benchSensorType,
           outputSignal: benchOutputSignal,
           setPoint: Number(benchSetPoint) || 0,
@@ -7772,8 +7908,14 @@ Status atual: ${e.status}.`,
           expandedUncertaintyPct: computedExpandedUncertaintyPct,
           coverageFactorK: computedCoverageFactorK,
           effectiveDegreesOfFreedom: computedEffectiveDegreesOfFreedom,
+          uncertaintyAlgorithmVersion: computedTxEval?.uncertaintyAlgorithmVersion,
+          uncertaintyBudgetComplete: computedTxEval?.uncertaintyBudgetComplete,
+          uncertaintyBudgetBlockReason: computedTxEval?.missingStandardUncertaintyWarning,
+          usedPressureProfileSnapshot: computedTxEval?.selectedPressureProfile || undefined,
+          usedElectricalProfileSnapshot: computedTxEval?.selectedElectricalProfile || undefined,
           transmitterCycleCount:
             selectedInstrumentType === "transmissor" ? benchTransmitterCycleCount : undefined,
+          maxHysteresis: computedTxEval?.maxHysteresis,
           maxHysteresisPercent: computedTxEval?.maxHysteresisPercent,
           maxRepeatability: computedTxEval?.maxRepeatability,
           maxRepeatabilityPercent: computedTxEval?.maxRepeatabilityPercent,

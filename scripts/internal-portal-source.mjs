@@ -6,9 +6,11 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PART_DIR = resolve(ROOT, "src/components/internal-portal");
 const GENERATED = resolve(PART_DIR, "InternalPortal.generated.tsx");
-const EXPECTED_SHA256 = "350b7f22966f562d803a3650e9400efd7a6a1b360db9c4372a82bc8941a6dee3";
+const EXPECTED_SHA256 = "8b8a206e9b097e4513d00e6f0769e9759648295fab012f221a30022b263a56c2";
 const ACCEPTED_HASHES = new Set([
   EXPECTED_SHA256,
+  "23030b25bc30e35fc971d262a013fff3e5b0e5e9a513a2c39f04415982caa661",
+  "350b7f22966f562d803a3650e9400efd7a6a1b360db9c4372a82bc8941a6dee3",
   "681db300f6756d1048b931c487eb1f74ffdca6e2724ce1a487a98559114ad288",
   "54bf9682a02240da346146e8c5f5920cca8982df0e5bc85b7ead30ab9ea50ca6",
   "a30bb15d16feb983cea7a3b8e20e05423f21c5f1b5185495df608214fdd828cc",

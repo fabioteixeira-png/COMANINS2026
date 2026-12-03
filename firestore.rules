@@ -479,12 +479,15 @@ service cloud.firestore {
       return !isInstrumentCalibrationFinalized() ||
         !request.resource.data.diff(resource.data).affectedKeys().hasAny([
           'tag', 'description', 'brand', 'model', 'serialNumber', 'clientId',
-          'category', 'typeSpec', 'metrologicalNorm', 'sensorType', 'outputSignal',
+          'category', 'typeSpec', 'instrumentTechnology', 'metrologicalNorm',
+          'calibrationMethodDescription', 'calibrationProcedureRevision', 'manufacturerAccuracyClass',
+          'sensorType', 'outputSignal',
           'setPoint', 'contactType', 'thermalMedium', 'hasteLength',
           'rangeMin', 'rangeMax', 'unit', 'unitNegative', 'rangeMin2', 'rangeMax2', 'unit2',
           'accuracyClass', 'escala', 'escala2', 'unidade2', 'mpe',
           'material', 'conexao', 'diametro', 'numeroDaEntrada', 'dataEntrada',
           'condicaoDeEntrada', 'observacoes', 'materialDeRetorno', 'dataDeRetorno',
+          'lastCalibrationDate', 'nextCalibrationDate',
           'calibrationLocation', 'calibrationProcedure',
           'temperature', 'humidity',
           'environmentalConditionStatus', 'environmentalConditionJustification',
@@ -535,7 +538,9 @@ service cloud.firestore {
           // Campos metrológicos que saveCalibrationDoc pode consolidar na
           // ficha substituta. O gate continua exclusivo do Administrador e só
           // existe enquanto adminCalibrationReplacementPending == true.
-          'typeSpec', 'metrologicalNorm', 'sensorType', 'outputSignal',
+          'typeSpec', 'instrumentTechnology', 'metrologicalNorm',
+          'calibrationMethodDescription', 'calibrationProcedureRevision', 'manufacturerAccuracyClass',
+          'sensorType', 'outputSignal',
           'setPoint', 'contactType',
           'valveService', 'valveTestMedium', 'valveSeatType',
           'acceptanceCriterion', 'maxBlowdownPercent',
@@ -570,6 +575,49 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/instruments/$(instrumentId)).data.get('adminCalibrationReplacementPending', false) == true;
     }
 
+    function isReportProtectedFieldsUntouched() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'date',
+        'instrumentId',
+        'clientId',
+        'certNumber',
+        'instrumentTechnology',
+        'calibrationProcedure',
+        'calibrationProcedureRevision',
+        'metrologicalNorm',
+        'calibrationMethodDescription',
+        'points',
+        'transmitterPoints',
+        'switchPoints',
+        'safetyValvePoints',
+        'pressureRegulatorPoints',
+        'referenceStandards',
+        'referenceStandardIds',
+        'approved',
+        'maxError',
+        'maxRelativeError',
+        'maxExpandedUncertainty',
+        'certificateRevision',
+        'certificateRevisedAt',
+        'certificateRevisedBy',
+        'certificateRevisedByUid',
+        'certificateRevisionReason',
+        'certificateRevisionStatus',
+        'certificateRevisionHistory',
+        'calibrationDateEvidence'
+      ]);
+    }
+
+    function isFirstTimeCertificateIssuanceStampSafe() {
+      return resource.data.get('certificateIssuedAt', '') == ''
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'certificateIssuedAt',
+          'certificateIssuedBy',
+          'certificateIssuedByUid',
+          'updatedAt'
+        ]);
+    }
+
     // Dados operacionais exibidos no Portal do Cliente.
     // Clientes não consultam estas coleções diretamente: os dados passam por
     // /api/client-portal/data, que usa o UID autenticado para localizar o cliente
@@ -602,17 +650,35 @@ service cloud.firestore {
       allow read: if hasModule('calibration');
       allow create: if hasEditModule('calibration')
         && archiveFieldsAbsentOnCreate()
+        && !request.resource.data.keys().hasAny([
+          'certificateRevision',
+          'certificateRevisedAt',
+          'certificateRevisedBy',
+          'certificateRevisedByUid',
+          'certificateRevisionReason',
+          'certificateRevisionHistory'
+        ])
         && (!calibrationWriteTargetsAdministrativeReplacement() || isAdministrator());
-      // Certificados associados a instrumento já entregue não podem ser
-      // regravados. Campos de arquivamento e a modalidade (calibrationLocation) são imutáveis no update.
+      // Certificados emitidos ou finalizados têm seus campos técnicos, data, procedimento,
+      // tecnologia, norma e método protegidos contra escrita direta pelo cliente.
+      // Correções administrativas em certificados finalizados ocorrem exclusivamente via Admin SDK.
       allow update: if hasEditModule('calibration')
         && archiveFieldsUntouched()
         && request.resource.data.get('calibrationLocation', '') == resource.data.get('calibrationLocation', '')
+        && isReportProtectedFieldsUntouched()
+        && (
+          isFirstTimeCertificateIssuanceStampSafe() ||
+          resource.data.get('certificateIssuedAt', '') == ''
+        )
         && (
           resource.data.get('instrumentId', null) == null ||
           get(/databases/$(database)/documents/instruments/$(resource.data.instrumentId)).data.status != 'Entregue'
         );
       allow delete: if false;
+    }
+    match /certificateRevisions/{revisionId} {
+      allow read: if hasModule('calibration');
+      allow write: if false;
     }
     match /boxLabelSheets/{sheetId} {
       // Controle operacional das folhas Pimaco A4363 utilizadas pela Recepção.

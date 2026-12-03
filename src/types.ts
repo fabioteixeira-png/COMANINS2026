@@ -6,6 +6,27 @@ export type InstrumentCategory = 'pressure' | 'temperature';
 
 export type InstrumentType = 'manometro' | 'termometro' | 'transmissor' | 'pressostato' | 'termostato' | 'manovacuometro' | 'psv' | 'pcv';
 
+export type InstrumentTechnology =
+  | 'Analógico'
+  | 'Digital'
+  | 'Digital inteligente (Smart)'
+  | 'Mecânico'
+  | 'Eletromecânico'
+  | 'Pneumático'
+  | 'Eletrônico'
+  | 'Não informado';
+
+export const INSTRUMENT_TECHNOLOGY_OPTIONS: readonly InstrumentTechnology[] = [
+  'Analógico',
+  'Digital',
+  'Digital inteligente (Smart)',
+  'Mecânico',
+  'Eletromecânico',
+  'Pneumático',
+  'Eletrônico',
+  'Não informado',
+] as const;
+
 export type CalibrationStatus = 'Aguardando Triagem' | 'Aguardando Calibração' | 'Em Calibração' | 'Calibrado' | 'Aguardando Emissão de Certificado' | 'Entregue' | 'Não Conforme' | 'Disponível para Retirada' | 'Disponível na Prateleira' | 'RNC';
 
 export interface Client {
@@ -37,7 +58,12 @@ export interface Instrument {
   serialNumber: string;
   category: InstrumentCategory;
   typeSpec?: InstrumentType;
+  instrumentTechnology?: InstrumentTechnology | string;
   metrologicalNorm?: string;
+  calibrationMethodDescription?: string;
+  calibrationProcedureRevision?: string;
+  calibrationPeriodicityMonths?: number;
+  manufacturerAccuracyClass?: string;
   sensorType?: string;
   outputSignal?: string;
   setPoint?: number;
@@ -227,6 +253,10 @@ export interface TransmitterTypeBComponent {
   degreesOfFreedom: number | 'infinite';
   referenceCorrection?: number | null;
   usedNearestPointFallbackForNullZero?: boolean;
+  zeroPointEstimationCriterion?: string;
+  zeroPointEstimationJustification?: string;
+  isOutOfCalibratedDomain?: boolean;
+  uncorrectedSystematicErrorIncluded?: boolean;
 }
 
 export interface TransmitterCalibrationPoint {
@@ -569,6 +599,22 @@ export interface CalibrationPhotoValidation {
   summary: string;
 }
 
+export interface CertificateRevisionHistoryEntry {
+  revision: number;
+  revisedAt: string;
+  revisedBy: string;
+  revisedByUid: string;
+  reason: string;
+  status?: 'authorized' | 'pending_technical_approval';
+  calibrationDateEvidence?: string;
+  changedFields: string[];
+  previousValues: Record<string, unknown>;
+  newValues: Record<string, unknown>;
+  previousReportSnapshot?: Record<string, unknown>;
+}
+
+export const TRANSMITTER_GUM_ALGORITHM_VERSION = 'GUM-TX-2026.2';
+
 export interface CalibrationReport {
   certNumber?: string;
   clientId?: string;
@@ -582,7 +628,11 @@ export interface CalibrationReport {
   emitterUser?: string;
   date: string;
   instrumentType?: InstrumentType;
+  instrumentTechnology?: InstrumentTechnology | string;
   metrologicalNorm?: string;
+  calibrationMethodDescription?: string;
+  calibrationProcedureRevision?: string;
+  manufacturerAccuracyClass?: string;
   sensorType?: string;
   outputSignal?: string;
   setPoint?: number;
@@ -666,6 +716,23 @@ export interface CalibrationReport {
   selectedPressureProfileId?: string;
   selectedElectricalProfileId?: string;
   pressureChannelConfirmed?: boolean;
+  certificateIssuedAt?: string;
+  certificateIssuedBy?: string;
+  certificateIssuedByUid?: string;
+  certificateRevision?: number;
+  certificateRevisedAt?: string;
+  certificateRevisedBy?: string;
+  certificateRevisedByUid?: string;
+  certificateRevisionReason?: string;
+  certificateRevisionStatus?: 'authorized' | 'pending_technical_approval';
+  certificateRevisionHistory?: CertificateRevisionHistoryEntry[];
+  calibrationDateEvidence?: string;
+  uncertaintyAlgorithmVersion?: string;
+  uncertaintyBudgetComplete?: boolean;
+  uncertaintyBudgetBlockReason?: string;
+  standardCorrectionAppliedInMeasurement?: boolean;
+  usedPressureProfileSnapshot?: StandardMetrologicalProfile;
+  usedElectricalProfileSnapshot?: StandardMetrologicalProfile;
 }
 
 export const BPC_070_36_TAG = 'BPC-070-36';
@@ -816,6 +883,39 @@ export function convertPressureValue(
   return inBar / factorTo;
 }
 
+export function getProfileCalibratedDomain(profile?: StandardMetrologicalProfile | null): {
+  minCalibratedRef: number;
+  maxCalibratedRef: number;
+  hasCalibratedPoints: boolean;
+} {
+  if (!profile || !Array.isArray(profile.points) || profile.points.length === 0) {
+    const rMin = Number(profile?.rangeMin) || 0;
+    const rMax = Number(profile?.rangeMax) || 0;
+    return {
+      minCalibratedRef: Math.min(rMin, rMax),
+      maxCalibratedRef: Math.max(rMin, rMax),
+      hasCalibratedPoints: false,
+    };
+  }
+  const refs = profile.points
+    .map((pt) => Number(pt?.reference))
+    .filter((v) => Number.isFinite(v));
+  if (refs.length === 0) {
+    const rMin = Number(profile.rangeMin) || 0;
+    const rMax = Number(profile.rangeMax) || 0;
+    return {
+      minCalibratedRef: Math.min(rMin, rMax),
+      maxCalibratedRef: Math.max(rMin, rMax),
+      hasCalibratedPoints: false,
+    };
+  }
+  return {
+    minCalibratedRef: Math.min(...refs),
+    maxCalibratedRef: Math.max(...refs),
+    hasCalibratedPoints: true,
+  };
+}
+
 export interface PressureProfileSuggestionResult {
   isPressureInstrument: boolean;
   allPressureProfiles: StandardMetrologicalProfile[];
@@ -826,6 +926,7 @@ export interface PressureProfileSuggestionResult {
   pvMaxInProfileUnit: number | null;
   profileUnit: string;
   coversRange: boolean;
+  coversCalibratedDomain: boolean;
   reason: string;
 }
 
@@ -853,6 +954,7 @@ export function suggestPressureProfileForTransmitter(options: {
       pvMaxInProfileUnit: null,
       profileUnit: 'psig',
       coversRange: false,
+      coversCalibratedDomain: false,
       reason: 'O padrão selecionado não possui perfis metrológicos de pressão cadastrados.',
     };
   }
@@ -869,6 +971,7 @@ export function suggestPressureProfileForTransmitter(options: {
       pvMaxInProfileUnit: null,
       profileUnit: profiles[0].unit || 'psig',
       coversRange: false,
+      coversCalibratedDomain: false,
       reason: `A unidade da variável de processo (${pvUnit || 'não informada'}) não é uma grandeza de pressão compatível com os canais C1/C2/C3.`,
     };
   }
@@ -884,8 +987,9 @@ export function suggestPressureProfileForTransmitter(options: {
     const convMin = convertPressureValue(minRaw, pvUnit, prof.unit);
     const convMax = convertPressureValue(maxRaw, pvUnit, prof.unit);
     if (convMin === null || convMax === null) continue;
-    const pMin = Math.min(prof.rangeMin, prof.rangeMax);
-    const pMax = Math.max(prof.rangeMin, prof.rangeMax);
+    const calDom = getProfileCalibratedDomain(prof);
+    const pMin = calDom.minCalibratedRef;
+    const pMax = calDom.maxCalibratedRef;
     const eps = Math.max(1, Math.abs(pMax)) * 1e-6;
     if (convMin >= pMin - eps && convMax <= pMax + eps) {
       compatibleProfiles.push(prof);
@@ -901,18 +1005,19 @@ export function suggestPressureProfileForTransmitter(options: {
   const pvMinInProfileUnit = convertPressureValue(minRaw, pvUnit, refUnit);
   const pvMaxInProfileUnit = convertPressureValue(maxRaw, pvUnit, refUnit);
 
-  const selectedCovers = Boolean(
+  const selDomain = getProfileCalibratedDomain(selectedProfile);
+  const selectedCoversDomain = Boolean(
     selectedProfile &&
       pvMinInProfileUnit !== null &&
       pvMaxInProfileUnit !== null &&
-      pvMinInProfileUnit >= Math.min(selectedProfile.rangeMin, selectedProfile.rangeMax) - 1e-5 &&
-      pvMaxInProfileUnit <= Math.max(selectedProfile.rangeMin, selectedProfile.rangeMax) + 1e-5,
+      pvMinInProfileUnit >= selDomain.minCalibratedRef - 1e-5 &&
+      pvMaxInProfileUnit <= selDomain.maxCalibratedRef + 1e-5,
   );
 
   const reason = selectedProfile
-    ? selectedCovers
-      ? `Canal ${selectedProfile.id} (${selectedProfile.rangeMin} a ${selectedProfile.rangeMax} ${selectedProfile.unit}, res. ${selectedProfile.resolution} ${selectedProfile.unit}, Cert. ${selectedProfile.certificateNumber}) cobre a faixa de ${minRaw} a ${maxRaw} ${pvUnit} (${pvMinInProfileUnit?.toFixed(3)} a ${pvMaxInProfileUnit?.toFixed(3)} ${refUnit}).`
-      : `Atenção: O canal ${selectedProfile.id} (${selectedProfile.rangeMin} a ${selectedProfile.rangeMax} ${selectedProfile.unit}) não cobre integralmente a faixa de ${minRaw} a ${maxRaw} ${pvUnit} (${pvMinInProfileUnit?.toFixed(3)} a ${pvMaxInProfileUnit?.toFixed(3)} ${refUnit}).`
+    ? selectedCoversDomain
+      ? `Canal ${selectedProfile.id} (domínio calibrado ${selDomain.minCalibratedRef} a ${selDomain.maxCalibratedRef} ${selectedProfile.unit}, res. ${selectedProfile.resolution} ${selectedProfile.unit}, Cert. ${selectedProfile.certificateNumber}) cobre a faixa de ${minRaw} a ${maxRaw} ${pvUnit} (${pvMinInProfileUnit?.toFixed(3)} a ${pvMaxInProfileUnit?.toFixed(3)} ${refUnit}).`
+      : `Atenção: O domínio metrológico calibrado do canal ${selectedProfile.id} (${selDomain.minCalibratedRef} a ${selDomain.maxCalibratedRef} ${selectedProfile.unit}) não cobre integralmente a faixa de ${minRaw} a ${maxRaw} ${pvUnit} (${pvMinInProfileUnit?.toFixed(3)} a ${pvMaxInProfileUnit?.toFixed(3)} ${refUnit}).`
     : 'Nenhum canal de pressão compatível encontrado.';
 
   return {
@@ -924,7 +1029,8 @@ export function suggestPressureProfileForTransmitter(options: {
     pvMinInProfileUnit,
     pvMaxInProfileUnit,
     profileUnit: refUnit,
-    coversRange: selectedCovers,
+    coversRange: selectedCoversDomain,
+    coversCalibratedDomain: selectedCoversDomain,
     reason,
   };
 }
@@ -975,23 +1081,59 @@ export interface InterpolatedProfilePointResult {
   resolution: number;
   correction: number | null;
   usedNearestPointFallbackForNullZero: boolean;
+  zeroPointEstimationCriterion?: string;
+  zeroPointEstimationJustification?: string;
+  minCalibratedReference: number;
+  maxCalibratedReference: number;
+  isOutOfCalibratedDomain: boolean;
+  outOfCalibratedDomainMessage?: string;
 }
 
 /**
  * Recupera / interpola os parâmetros metrológicos (U, k, veff, correção e resolução) de um perfil
  * do certificado RBC para um determinado valor na unidade do perfil.
- * Regra obrigatória COMANINS / ISO 17025: Valores null nos pontos de pressão zero indicam
- * ausência de informação na tabela do certificado e JAMAIS podem ser transformados em incerteza zero.
+ * Regras obrigatórias COMANINS / ISO 17025 (Seções 13.3 e 13.4):
+ * - Valores null nos pontos de pressão zero indicam ausência de informação na tabela do certificado RBC
+ *   e JAMAIS podem ser transformados em incerteza zero. Utiliza critério técnico conservador documentado
+ *   (limite inferior de incerteza certificada do ponto adjacente calibrado do mesmo canal) sem declarar
+ *   como valor emitido pelo laboratório acreditado em 0 psig.
+ * - Não extrapola U, k ou correção fora do domínio metrologicamente calibrado [minCalibratedReference, maxCalibratedReference].
  */
 export function interpolateProfilePointMetrological(
   profile: StandardMetrologicalProfile,
   targetValueInProfileUnit: number,
+  options?: { allowExtrapolation?: boolean },
 ): InterpolatedProfilePointResult | null {
   if (!profile || !Array.isArray(profile.points) || profile.points.length === 0) {
     return null;
   }
 
   const sortedAll = [...profile.points].sort((a, b) => Number(a.reference) - Number(b.reference));
+  const firstRawPoint = sortedAll[0];
+  const lastRawPoint = sortedAll[sortedAll.length - 1];
+  const minCalibratedReference = Number(firstRawPoint.reference);
+  const maxCalibratedReference = Number(lastRawPoint.reference);
+  const domainSpan = Math.max(1, Math.abs(maxCalibratedReference - minCalibratedReference));
+  const domainEps = domainSpan * 1e-6;
+  const profileResolution = Math.max(0, Number(profile.resolution) || 0);
+  // Tolerância de fronteira compatível com a resolução e a incerteza certificada do ponto extremo
+  // (ex.: ponto nominal 4,0000 mA vs referência certificada 4,00002 mA no Cert. R5255.08.26),
+  // mantendo bloqueio estrito contra extrapolações reais fora da faixa calibrada.
+  const minBoundaryTol = Math.max(
+    domainEps,
+    profileResolution,
+    Number(firstRawPoint.expandedUncertainty) > 0 ? Number(firstRawPoint.expandedUncertainty) : 0,
+  );
+  const maxBoundaryTol = Math.max(
+    domainEps,
+    profileResolution,
+    Number(lastRawPoint.expandedUncertainty) > 0 ? Number(lastRawPoint.expandedUncertainty) : 0,
+  );
+
+  const isOutOfCalibratedDomain =
+    targetValueInProfileUnit < minCalibratedReference - minBoundaryTol ||
+    targetValueInProfileUnit > maxCalibratedReference + maxBoundaryTol;
+
   const validUncertaintyPoints = sortedAll.filter(
     (pt) =>
       pt &&
@@ -1009,6 +1151,27 @@ export function interpolateProfilePointMetrological(
     return null;
   }
 
+  if (isOutOfCalibratedDomain && options?.allowExtrapolation !== true) {
+    return {
+      profileId: profile.id,
+      certificateNumber: profile.certificateNumber,
+      unit: profile.unit,
+      targetValue: targetValueInProfileUnit,
+      matchedReference: targetValueInProfileUnit < minCalibratedReference ? minCalibratedReference : maxCalibratedReference,
+      expandedUncertainty: 0,
+      kFactor: 2.0,
+      standardUncertainty: 0,
+      effectiveDegreesOfFreedom: 'infinite',
+      resolution: Number(profile.resolution) || 0,
+      correction: null,
+      usedNearestPointFallbackForNullZero: false,
+      minCalibratedReference,
+      maxCalibratedReference,
+      isOutOfCalibratedDomain: true,
+      outOfCalibratedDomainMessage: `O valor ${targetValueInProfileUnit.toFixed(4)} ${profile.unit} está fora do domínio metrologicamente calibrado do perfil ${profile.id} ([${minCalibratedReference}; ${maxCalibratedReference}] ${profile.unit}, Cert. ${profile.certificateNumber}). Extrapolação não permitida.`,
+    };
+  }
+
   // Verifica se o ponto alvo coincide com um ponto cujo certificado traz expandedUncertainty === null (ex.: 0 psig)
   const exactRawMatch = sortedAll.find(
     (pt) => Math.abs(Number(pt.reference) - targetValueInProfileUnit) <= 1e-6,
@@ -1020,7 +1183,7 @@ export function interpolateProfilePointMetrological(
         !(Number(exactRawMatch.expandedUncertainty) > 0)),
   );
 
-  // Correção: interpola ou recupera de todos os pontos que possuem correction numérico
+  // Correção: interpola ou recupera de todos os pontos que possuem correction numérico dentro do domínio calibrado
   let resolvedCorrection: number | null = null;
   if (exactRawMatch && exactRawMatch.correction !== null && exactRawMatch.correction !== undefined) {
     resolvedCorrection = Number(exactRawMatch.correction);
@@ -1041,9 +1204,8 @@ export function interpolateProfilePointMetrological(
           const rHigh = Number(high.reference);
           if (targetValueInProfileUnit >= rLow && targetValueInProfileUnit <= rHigh) {
             const ratio = rHigh > rLow ? (targetValueInProfileUnit - rLow) / (rHigh - rLow) : 0;
-            resolvedCorrection = Number(
-              (Number(low.correction) + ratio * (Number(high.correction) - Number(low.correction))).toFixed(6),
-            );
+            resolvedCorrection =
+              Number(low.correction) + ratio * (Number(high.correction) - Number(low.correction));
             break;
           }
         }
@@ -1085,16 +1247,22 @@ export function interpolateProfilePointMetrological(
       resolution: Number(profile.resolution) || 0,
       correction: resolvedCorrection,
       usedNearestPointFallbackForNullZero: false,
+      minCalibratedReference,
+      maxCalibratedReference,
+      isOutOfCalibratedDomain,
     };
   }
 
-  // Se estiver abaixo do menor ponto com U válido ou acima do maior ponto com U válido
+  // Se estiver abaixo do menor ponto com U válido (ex.: 0 psig em C2/C3 onde 0 psig está na tabela com U=null)
+  // ou acima do maior ponto com U válido
   const firstValid = validUncertaintyPoints[0];
   const lastValid = validUncertaintyPoints[validUncertaintyPoints.length - 1];
 
   if (targetValueInProfileUnit <= Number(firstValid.reference)) {
     const uExp = Number(firstValid.expandedUncertainty);
     const kVal = Number(firstValid.k);
+    const hasLowerNullPoint = Number(firstRawPoint.reference) < Number(firstValid.reference) - domainEps;
+    const isNullZero = isTargetAtNullUncertaintyPoint || hasLowerNullPoint;
     return {
       profileId: profile.id,
       certificateNumber: profile.certificateNumber,
@@ -1107,7 +1275,16 @@ export function interpolateProfilePointMetrological(
       effectiveDegreesOfFreedom: parseVeff(firstValid),
       resolution: Number(profile.resolution) || 0,
       correction: resolvedCorrection,
-      usedNearestPointFallbackForNullZero: isTargetAtNullUncertaintyPoint,
+      usedNearestPointFallbackForNullZero: isNullZero,
+      zeroPointEstimationCriterion: isNullZero
+        ? 'Critério Técnico COMANINS (GUM Tipo B — Limite Inferior Certificável do Canal)'
+        : undefined,
+      zeroPointEstimationJustification: isNullZero
+        ? `O Certificado RBC ${profile.certificateNumber} (Canal ${profile.id}) não declara U/k no ponto 0 ${profile.unit} (registrado como null no banco). Adotada conservadoramente a incerteza certificada do ponto calibrado adjacente do mesmo canal (${firstValid.reference} ${profile.unit}: U = ${uExp} ${profile.unit}, k = ${kVal.toFixed(2)}).`
+        : undefined,
+      minCalibratedReference,
+      maxCalibratedReference,
+      isOutOfCalibratedDomain,
     };
   }
 
@@ -1127,6 +1304,9 @@ export function interpolateProfilePointMetrological(
       resolution: Number(profile.resolution) || 0,
       correction: resolvedCorrection,
       usedNearestPointFallbackForNullZero: isTargetAtNullUncertaintyPoint,
+      minCalibratedReference,
+      maxCalibratedReference,
+      isOutOfCalibratedDomain,
     };
   }
 
@@ -1173,11 +1353,17 @@ export function interpolateProfilePointMetrological(
           resolution: Number(profile.resolution) || 0,
           correction: resolvedCorrection,
           usedNearestPointFallbackForNullZero: true,
+          zeroPointEstimationCriterion:
+            'Critério Técnico COMANINS (GUM Tipo B — Envelope Conservador dos Pontos Adjacentes do Canal)',
+          zeroPointEstimationJustification: `O Certificado RBC ${profile.certificateNumber} (Canal ${profile.id}) não declara U/k no ponto 0 ${profile.unit} (registrado como null no banco). Adotada conservadoramente a maior incerteza padrão entre os pontos calibrados adjacentes (${rLow} e ${rHigh} ${profile.unit} -> ponto ${chosen.reference} ${profile.unit}: U = ${chosenU} ${profile.unit}, k = ${chosenK.toFixed(2)}).`,
+          minCalibratedReference,
+          maxCalibratedReference,
+          isOutOfCalibratedDomain,
         };
       }
 
       const ratio = rHigh > rLow ? (targetValueInProfileUnit - rLow) / (rHigh - rLow) : 0;
-      const interpU = Number((uLow + ratio * (uHigh - uLow)).toFixed(6));
+      const interpU = uLow + ratio * (uHigh - uLow);
       const interpStdU = stdULow + ratio * (stdUHigh - stdULow);
       const interpK = interpStdU > 0 ? Number((interpU / interpStdU).toFixed(2)) : Math.max(kLow, kHigh);
       const conservativeVeff =
@@ -1193,13 +1379,16 @@ export function interpolateProfilePointMetrological(
         unit: profile.unit,
         targetValue: targetValueInProfileUnit,
         matchedReference: Number((rLow + ratio * (rHigh - rLow)).toFixed(4)),
-        expandedUncertainty: interpU,
+        expandedUncertainty: Number(interpU.toFixed(6)),
         kFactor: interpK,
         standardUncertainty: interpStdU,
         effectiveDegreesOfFreedom: conservativeVeff,
         resolution: Number(profile.resolution) || 0,
         correction: resolvedCorrection,
         usedNearestPointFallbackForNullZero: false,
+        minCalibratedReference,
+        maxCalibratedReference,
+        isOutOfCalibratedDomain,
       };
     }
   }
@@ -1210,6 +1399,8 @@ export function interpolateProfilePointMetrological(
 export function getTransmitterSignalParameters(signal?: string | null): {
   zero: number;
   full: number;
+  lrv: number;
+  urv: number;
   span: number;
   unit: string;
   label: string;
@@ -1219,26 +1410,32 @@ export function getTransmitterSignalParameters(signal?: string | null): {
     return {
       zero: 0.0,
       full: 10.0,
+      lrv: 0.0,
+      urv: 10.0,
       span: 10.0,
       unit: 'V',
-      label: 'Zero = 0,000 V | Span = 10,000 V',
+      label: 'LRV = 0,000 V | URV = 10,000 V | Span = 10,000 V',
     };
   }
   if (s.includes('1 a 5')) {
     return {
       zero: 1.0,
       full: 5.0,
+      lrv: 1.0,
+      urv: 5.0,
       span: 4.0,
       unit: 'V',
-      label: 'Zero = 1,000 V | Span = 5,000 V',
+      label: 'LRV = 1,000 V | URV = 5,000 V | Span = 4,000 V',
     };
   }
   return {
     zero: 4.0,
     full: 20.0,
+    lrv: 4.0,
+    urv: 20.0,
     span: 16.0,
     unit: 'mA',
-    label: 'Zero = 4,000 mA | Span = 20,000 mA',
+    label: 'LRV = 4,000 mA | URV = 20,000 mA | Span = 16,000 mA',
   };
 }
 
@@ -1255,6 +1452,8 @@ export interface TransmitterCurveEvaluationOptions {
   selectedPressureProfileId?: string | null;
   selectedElectricalProfileId?: string | null;
   enforceConfiguredCycles?: boolean;
+  standardCorrectionAppliedInMeasurement?: boolean;
+  allowLegacy4To1Fallback?: boolean;
 }
 
 export interface TransmitterCurveEvaluationResult {
@@ -1279,8 +1478,13 @@ export interface TransmitterCurveEvaluationResult {
   coverageProbabilityPercent: number;
   selectedPressureProfile: StandardMetrologicalProfile | null;
   selectedElectricalProfile: StandardMetrologicalProfile | null;
+  hasCertifiedPressureStandardContribution: boolean;
+  hasCertifiedElectricalStandardContribution: boolean;
+  hasOutOfCalibratedDomainPoints: boolean;
+  uncertaintyBudgetComplete: boolean;
   hasMissingStandardUncertaintyData: boolean;
   missingStandardUncertaintyWarning?: string;
+  uncertaintyAlgorithmVersion: string;
 }
 
 /**
@@ -1302,12 +1506,15 @@ export function evaluateTransmitterCalibrationCurve(
     selectedPressureProfileId,
     selectedElectricalProfileId,
     enforceConfiguredCycles = false,
+    standardCorrectionAppliedInMeasurement = false,
+    allowLegacy4To1Fallback = false,
   } = options;
 
   const sigCfg = getTransmitterSignalParameters(outputSignal);
   const pvSpan = Math.abs(Number(pvMax) - Number(pvMin)) || 1;
   const sensitivityCoeffPvToOutput = sigCfg.span / pvSpan;
   const effectiveMpe = Number(mpePercent) > 0 ? Number(mpePercent) : 0.5;
+  const isPressureTransmitter = isRecognizedPressureUnit(pvUnit);
 
   // Detecta se é um registro histórico de 1 ciclo ou calibração de 2/3 ciclos
   const rawPts = Array.isArray(points) ? points : [];
@@ -1384,8 +1591,11 @@ export function evaluateTransmitterCalibrationCurve(
   let dominantCoverageFactorK = 2.0;
   let dominantEffectiveDegreesOfFreedom: number | 'infinite' = 'infinite';
   let maxObservedCycles = 1;
-  let hasMissingStandardUncertaintyData = false;
-  let missingStandardUncertaintyWarning: string | undefined = undefined;
+
+  let allPointsHaveCertifiedPressureStd = rawPts.length > 0;
+  let allPointsHaveCertifiedElectricalStd = rawPts.length > 0;
+  let hasOutOfCalibratedDomainPoints = false;
+  const budgetWarnings: string[] = [];
 
   const computeExpectedOutputForPv = (pvVal: number): number => {
     return sigCfg.zero + ((pvVal - Number(pvMin)) / pvSpan) * sigCfg.span;
@@ -1393,10 +1603,11 @@ export function evaluateTransmitterCalibrationCurve(
 
   const evaluatedPoints: TransmitterCalibrationPoint[] = rawPts.map((tp: any) => {
     const nominalPv = Number(tp.nominalPv) || 0;
-    const expectedMa =
+    const expectedMaRaw =
       tp.expectedMa !== undefined && Number.isFinite(Number(tp.expectedMa))
         ? Number(tp.expectedMa)
-        : Number(computeExpectedOutputForPv(nominalPv).toFixed(4));
+        : computeExpectedOutputForPv(nominalPv);
+    const expectedMa = Number(expectedMaRaw.toFixed(4));
 
     const existingCycles: any[] = Array.isArray(tp.cycles) ? tp.cycles : [];
     const getCycleRaw = (cycleNum: number) => {
@@ -1428,6 +1639,7 @@ export function evaluateTransmitterCalibrationCurve(
     const cycles: TransmitterCalibrationCycle[] = [];
     const normalizedAscReadings: number[] = [];
     const normalizedDescReadings: number[] = [];
+    const cycleHysteresisRawList: number[] = [];
     const cycleHysteresisList: number[] = [];
 
     for (let c = 1; c <= configuredCycleCount; c++) {
@@ -1447,14 +1659,14 @@ export function evaluateTransmitterCalibrationCurve(
       }
 
       // Se a variável aplicada diferir do PV nominal, corrige a leitura para a referência nominal equivalente:
-      // y* = y_medido + (E(PV_nominal) - E(PV_aplicada))
+      // y* = y_medido + (E(PV_nominal) - E(PV_aplicada)) mantendo precisão total de ponto flutuante (Seção 13.6)
       const effectivePvAsc = pvAscVal !== undefined ? pvAscVal : nominalPv;
       const effectivePvDesc = pvDescVal !== undefined ? pvDescVal : nominalPv;
       const expectedAtPvAsc = computeExpectedOutputForPv(effectivePvAsc);
       const expectedAtPvDesc = computeExpectedOutputForPv(effectivePvDesc);
 
-      const adjAsc = ascVal !== undefined ? ascVal + (expectedMa - expectedAtPvAsc) : undefined;
-      const adjDesc = descVal !== undefined ? descVal + (expectedMa - expectedAtPvDesc) : undefined;
+      const adjAsc = ascVal !== undefined ? ascVal + (expectedMaRaw - expectedAtPvAsc) : undefined;
+      const adjDesc = descVal !== undefined ? descVal + (expectedMaRaw - expectedAtPvDesc) : undefined;
 
       if (adjAsc !== undefined) normalizedAscReadings.push(adjAsc);
       if (adjDesc !== undefined) normalizedDescReadings.push(adjDesc);
@@ -1462,8 +1674,10 @@ export function evaluateTransmitterCalibrationCurve(
       let cycHyst: number | undefined = undefined;
       let cycHystPct: number | undefined = undefined;
       if (adjAsc !== undefined && adjDesc !== undefined) {
-        cycHyst = Number(Math.abs(adjAsc - adjDesc).toFixed(4));
-        cycHystPct = Number(((cycHyst / sigCfg.span) * 100).toFixed(3));
+        const cycHystRaw = Math.abs(adjAsc - adjDesc);
+        cycHyst = Number(cycHystRaw.toFixed(4));
+        cycHystPct = Number(((cycHystRaw / sigCfg.span) * 100).toFixed(3));
+        cycleHysteresisRawList.push(cycHystRaw);
         cycleHysteresisList.push(cycHyst);
         maxObservedCycles = Math.max(maxObservedCycles, c);
       }
@@ -1485,77 +1699,90 @@ export function evaluateTransmitterCalibrationCurve(
     const nDesc = normalizedDescReadings.length;
     const nTotal = nAsc + nDesc;
 
+    // Mantém precisão total de ponto flutuante nos intermediários (Seção 13.6)
+    const meanAscendingRaw =
+      nAsc > 0 ? normalizedAscReadings.reduce((s, v) => s + v, 0) / nAsc : undefined;
+    const meanDescendingRaw =
+      nDesc > 0 ? normalizedDescReadings.reduce((s, v) => s + v, 0) / nDesc : undefined;
+
     const meanAscending =
-      nAsc > 0
-        ? Number((normalizedAscReadings.reduce((s, v) => s + v, 0) / nAsc).toFixed(4))
-        : undefined;
+      meanAscendingRaw !== undefined ? Number(meanAscendingRaw.toFixed(4)) : undefined;
     const meanDescending =
-      nDesc > 0
-        ? Number((normalizedDescReadings.reduce((s, v) => s + v, 0) / nDesc).toFixed(4))
-        : undefined;
+      meanDescendingRaw !== undefined ? Number(meanDescendingRaw.toFixed(4)) : undefined;
 
     const allNormalized = [...normalizedAscReadings, ...normalizedDescReadings];
-    const meanReading =
-      nTotal > 0
-        ? Number((allNormalized.reduce((s, v) => s + v, 0) / nTotal).toFixed(4))
-        : 0;
+    const meanReadingRaw =
+      nTotal > 0 ? allNormalized.reduce((s, v) => s + v, 0) / nTotal : 0;
+    const meanReading = nTotal > 0 ? Number(meanReadingRaw.toFixed(4)) : 0;
 
-    const errMa = nTotal > 0 ? Number((meanReading - expectedMa).toFixed(4)) : 0;
-    const errPercentSpan = nTotal > 0 ? Number(((errMa / sigCfg.span) * 100).toFixed(2)) : 0;
+    const errMaRaw = nTotal > 0 ? meanReadingRaw - expectedMaRaw : 0;
+    const errMa = nTotal > 0 ? Number(errMaRaw.toFixed(4)) : 0;
+    const errPercentSpanRaw = nTotal > 0 ? (errMaRaw / sigCfg.span) * 100 : 0;
+    const errPercentSpan = nTotal > 0 ? Number(errPercentSpanRaw.toFixed(2)) : 0;
 
     // Histerese máxima no ponto (diferença absoluta entre subida e descida do mesmo ciclo)
-    const pointHysteresis =
-      cycleHysteresisList.length > 0
-        ? Number(Math.max(...cycleHysteresisList).toFixed(4))
-        : 0;
-    const pointHysteresisPercent = Number(((pointHysteresis / sigCfg.span) * 100).toFixed(3));
+    const pointHysteresisRaw =
+      cycleHysteresisRawList.length > 0 ? Math.max(...cycleHysteresisRawList) : 0;
+    const pointHysteresis = Number(pointHysteresisRaw.toFixed(4));
+    const pointHysteresisPercent = Number(((pointHysteresisRaw / sigCfg.span) * 100).toFixed(3));
 
     // Repetibilidade por direção (comparando leituras de ciclos diferentes na mesma direção)
-    const repeatabilityAscending =
-      nAsc >= 2
-        ? Number((Math.max(...normalizedAscReadings) - Math.min(...normalizedAscReadings)).toFixed(4))
-        : 0;
-    const repeatabilityDescending =
-      nDesc >= 2
-        ? Number((Math.max(...normalizedDescReadings) - Math.min(...normalizedDescReadings)).toFixed(4))
-        : 0;
-    const pointRepeatability = Number(
-      Math.max(repeatabilityAscending, repeatabilityDescending).toFixed(4),
-    );
-    const pointRepeatabilityPercent = Number(((pointRepeatability / sigCfg.span) * 100).toFixed(3));
+    const repeatabilityAscendingRaw =
+      nAsc >= 2 ? Math.max(...normalizedAscReadings) - Math.min(...normalizedAscReadings) : 0;
+    const repeatabilityDescendingRaw =
+      nDesc >= 2 ? Math.max(...normalizedDescReadings) - Math.min(...normalizedDescReadings) : 0;
+    const repeatabilityAscending = Number(repeatabilityAscendingRaw.toFixed(4));
+    const repeatabilityDescending = Number(repeatabilityDescendingRaw.toFixed(4));
+    const pointRepeatabilityRaw = Math.max(repeatabilityAscendingRaw, repeatabilityDescendingRaw);
+    const pointRepeatability = Number(pointRepeatabilityRaw.toFixed(4));
+    const pointRepeatabilityPercent = Number(((pointRepeatabilityRaw / sigCfg.span) * 100).toFixed(3));
 
-    // Incerteza Tipo A (uA):
-    // calculada estritamente a partir das variâncias experimentais dentro de cada direção (subida e descida separadas),
-    // evitando misturar histerese no desvio padrão de repetibilidade.
+    // Incerteza Tipo A (uA) e graus de liberdade por direção (Seção 13.7):
+    // calculada estritamente a partir das variâncias experimentais não arredondadas dentro de cada direção
     const varAsc =
-      nAsc >= 2 && meanAscending !== undefined
-        ? normalizedAscReadings.reduce((acc, v) => acc + Math.pow(v - meanAscending, 2), 0) / (nAsc - 1)
+      nAsc >= 2 && meanAscendingRaw !== undefined
+        ? normalizedAscReadings.reduce((acc, v) => acc + Math.pow(v - meanAscendingRaw, 2), 0) / (nAsc - 1)
         : 0;
     const varDesc =
-      nDesc >= 2 && meanDescending !== undefined
-        ? normalizedDescReadings.reduce((acc, v) => acc + Math.pow(v - meanDescending, 2), 0) / (nDesc - 1)
+      nDesc >= 2 && meanDescendingRaw !== undefined
+        ? normalizedDescReadings.reduce((acc, v) => acc + Math.pow(v - meanDescendingRaw, 2), 0) / (nDesc - 1)
         : 0;
 
     let uA = 0;
     let vA = 0;
+    let wsDenomTypeA = 0;
     if (nAsc >= 2 && nDesc >= 2) {
-      // Média geral = (meanAscending + meanDescending) / 2 -> Var(meanReading) = (varAsc/nAsc + varDesc/nDesc) / 4
-      const uAscMeanSq = varAsc / nAsc;
-      const uDescMeanSq = varDesc / nDesc;
-      uA = Math.sqrt((uAscMeanSq + uDescMeanSq) / 4);
-      vA = (nAsc - 1) + (nDesc - 1);
+      // Contribuições direcionais ponderadas pela fração de leituras na média geral (1/2 para nAsc == nDesc)
+      const wAsc = nAsc / nTotal;
+      const wDesc = nDesc / nTotal;
+      const uAAscSq = Math.pow(wAsc, 2) * (varAsc / nAsc);
+      const uADescSq = Math.pow(wDesc, 2) * (varDesc / nDesc);
+      const vAsc = nAsc - 1;
+      const vDesc = nDesc - 1;
+      uA = Math.sqrt(uAAscSq + uADescSq);
+      wsDenomTypeA =
+        (uAAscSq > 0 ? Math.pow(uAAscSq, 2) / vAsc : 0) +
+        (uADescSq > 0 ? Math.pow(uADescSq, 2) / vDesc : 0);
+      vA =
+        wsDenomTypeA > 0
+          ? Number((Math.pow(uA, 4) / wsDenomTypeA).toFixed(2))
+          : vAsc + vDesc;
     } else if (nAsc >= 2) {
       uA = Math.sqrt(varAsc / nAsc);
       vA = nAsc - 1;
+      wsDenomTypeA = uA > 0 ? Math.pow(uA, 4) / vA : 0;
     } else if (nDesc >= 2) {
       uA = Math.sqrt(varDesc / nDesc);
       vA = nDesc - 1;
+      wsDenomTypeA = uA > 0 ? Math.pow(uA, 4) / vA : 0;
     }
 
     // Contribuições de Incerteza Tipo B (todas convertidas para a unidade do sinal de saída: mA ou V):
     const typeBComponents: TransmitterTypeBComponent[] = [];
+    let pointHasCertifiedPressure = !isPressureTransmitter;
+    let pointHasCertifiedElectrical = false;
 
-    // 1. Padrão de Pressão / Variável Primária (via perfil metrológico C1/C2/C3 do BPC-070-36 ou padrão externo)
+    // 1. Padrão de Pressão / Variável Primária (via perfil metrológico C1/C2/C3 do BPC-070-36)
     if (selectedPressureProfile) {
       const pvInProfUnit = convertPressureValue(nominalPv, pvUnit, selectedPressureProfile.unit);
       const profSpanInPvUnit = convertPressureValue(
@@ -1572,93 +1799,172 @@ export function evaluateTransmitterCalibrationCurve(
 
       const interpPress =
         pvInProfUnit !== null
-          ? interpolateProfilePointMetrological(selectedPressureProfile, pvInProfUnit)
+          ? interpolateProfilePointMetrological(selectedPressureProfile, pvInProfUnit, {
+              allowExtrapolation: false,
+            })
           : null;
 
       if (interpPress) {
-        const uStdPressOut = interpPress.standardUncertainty * cProfileToOutput;
-        typeBComponents.push({
-          id: 'std_pressure_cert',
-          label: `Incerteza do Certificado de Pressão (${selectedPressureProfile.id})`,
-          source: `Cert. RBC ${selectedPressureProfile.certificateNumber} — Canal ${selectedPressureProfile.id}`,
-          certificateNumber: selectedPressureProfile.certificateNumber,
-          profileId: selectedPressureProfile.id,
-          rawValue: interpPress.expandedUncertainty,
-          rawUnit: selectedPressureProfile.unit,
-          kFactor: interpPress.kFactor,
-          divisorDescription: `k = ${interpPress.kFactor.toFixed(2)} (Normal)`,
-          sensitivityCoefficient: Number(cProfileToOutput.toFixed(6)),
-          standardUncertaintyOutputUnit: uStdPressOut,
-          degreesOfFreedom: interpPress.effectiveDegreesOfFreedom,
-          referenceCorrection: interpPress.correction,
-          usedNearestPointFallbackForNullZero: interpPress.usedNearestPointFallbackForNullZero,
-        });
-
-        if (interpPress.resolution > 0) {
-          const uResPressOut = (interpPress.resolution / (2 * Math.sqrt(3))) * cProfileToOutput;
+        if (interpPress.isOutOfCalibratedDomain) {
+          hasOutOfCalibratedDomainPoints = true;
+          pointHasCertifiedPressure = false;
+          if (interpPress.outOfCalibratedDomainMessage && !budgetWarnings.includes(interpPress.outOfCalibratedDomainMessage)) {
+            budgetWarnings.push(interpPress.outOfCalibratedDomainMessage);
+          }
+        } else if (interpPress.standardUncertainty > 0) {
+          pointHasCertifiedPressure = true;
+          const uStdPressOut = interpPress.standardUncertainty * cProfileToOutput;
           typeBComponents.push({
-            id: 'std_pressure_res',
-            label: `Resolução do Canal de Pressão (${selectedPressureProfile.id})`,
-            source: `Resolução ${interpPress.resolution} ${selectedPressureProfile.unit}`,
+            id: 'std_pressure_cert',
+            label: `Incerteza do Certificado de Pressão (${selectedPressureProfile.id})`,
+            source: interpPress.usedNearestPointFallbackForNullZero
+              ? `Cert. RBC ${selectedPressureProfile.certificateNumber} — Canal ${selectedPressureProfile.id} (Estimativa técnica conservadora no ponto zero)`
+              : `Cert. RBC ${selectedPressureProfile.certificateNumber} — Canal ${selectedPressureProfile.id}`,
             certificateNumber: selectedPressureProfile.certificateNumber,
             profileId: selectedPressureProfile.id,
-            rawValue: interpPress.resolution,
+            rawValue: interpPress.expandedUncertainty,
             rawUnit: selectedPressureProfile.unit,
-            divisorDescription: '2·√3 (Retangular)',
+            kFactor: interpPress.kFactor,
+            divisorDescription: `k = ${interpPress.kFactor.toFixed(2)} (Normal)`,
             sensitivityCoefficient: Number(cProfileToOutput.toFixed(6)),
-            standardUncertaintyOutputUnit: uResPressOut,
-            degreesOfFreedom: 'infinite',
+            standardUncertaintyOutputUnit: uStdPressOut,
+            degreesOfFreedom: interpPress.effectiveDegreesOfFreedom,
+            referenceCorrection: interpPress.correction,
+            usedNearestPointFallbackForNullZero: interpPress.usedNearestPointFallbackForNullZero,
+            zeroPointEstimationCriterion: interpPress.zeroPointEstimationCriterion,
+            zeroPointEstimationJustification: interpPress.zeroPointEstimationJustification,
           });
+
+          // Seção 13.5: Quando a correção de referência do padrão não foi pré-aplicada durante a medição,
+          // incorpora o erro sistemático não corrigido como componente retangular |C|/√3 sem dupla aplicação
+          if (
+            !standardCorrectionAppliedInMeasurement &&
+            interpPress.correction !== null &&
+            Number.isFinite(interpPress.correction) &&
+            Math.abs(interpPress.correction) > 0
+          ) {
+            const absCorr = Math.abs(interpPress.correction);
+            const uCorrPressOut = (absCorr / Math.sqrt(3)) * cProfileToOutput;
+            typeBComponents.push({
+              id: 'std_pressure_corr',
+              label: `Correção de Referência Não Aplicada (${selectedPressureProfile.id})`,
+              source: `Correção do Cert. ${selectedPressureProfile.certificateNumber} (${interpPress.correction} ${selectedPressureProfile.unit}) tratada no orçamento GUM`,
+              certificateNumber: selectedPressureProfile.certificateNumber,
+              profileId: selectedPressureProfile.id,
+              rawValue: absCorr,
+              rawUnit: selectedPressureProfile.unit,
+              divisorDescription: '√3 (Retangular — Erro sistemático não corrigido)',
+              sensitivityCoefficient: Number(cProfileToOutput.toFixed(6)),
+              standardUncertaintyOutputUnit: uCorrPressOut,
+              degreesOfFreedom: 'infinite',
+              referenceCorrection: interpPress.correction,
+              uncorrectedSystematicErrorIncluded: true,
+            });
+          }
+
+          if (interpPress.resolution > 0) {
+            const uResPressOut = (interpPress.resolution / (2 * Math.sqrt(3))) * cProfileToOutput;
+            typeBComponents.push({
+              id: 'std_pressure_res',
+              label: `Resolução do Canal de Pressão (${selectedPressureProfile.id})`,
+              source: `Resolução ${interpPress.resolution} ${selectedPressureProfile.unit}`,
+              certificateNumber: selectedPressureProfile.certificateNumber,
+              profileId: selectedPressureProfile.id,
+              rawValue: interpPress.resolution,
+              rawUnit: selectedPressureProfile.unit,
+              divisorDescription: '2·√3 (Retangular)',
+              sensitivityCoefficient: Number(cProfileToOutput.toFixed(6)),
+              standardUncertaintyOutputUnit: uResPressOut,
+              degreesOfFreedom: 'infinite',
+            });
+          }
         }
       }
     }
 
     // 2. Padrão Elétrico (via perfil mA-measure ou V-measure do BPC-070-36)
     if (selectedElectricalProfile) {
-      const interpElec = interpolateProfilePointMetrological(selectedElectricalProfile, expectedMa);
+      const interpElec = interpolateProfilePointMetrological(selectedElectricalProfile, expectedMaRaw, {
+        allowExtrapolation: false,
+      });
       if (interpElec) {
-        typeBComponents.push({
-          id: 'std_electrical_cert',
-          label: `Incerteza do Certificado Elétrico (${selectedElectricalProfile.id})`,
-          source: `Cert. RBC ${selectedElectricalProfile.certificateNumber} — Perfil ${selectedElectricalProfile.id}`,
-          certificateNumber: selectedElectricalProfile.certificateNumber,
-          profileId: selectedElectricalProfile.id,
-          rawValue: interpElec.expandedUncertainty,
-          rawUnit: selectedElectricalProfile.unit,
-          kFactor: interpElec.kFactor,
-          divisorDescription: `k = ${interpElec.kFactor.toFixed(2)} (Normal)`,
-          sensitivityCoefficient: 1,
-          standardUncertaintyOutputUnit: interpElec.standardUncertainty,
-          degreesOfFreedom: interpElec.effectiveDegreesOfFreedom,
-          referenceCorrection: interpElec.correction,
-          usedNearestPointFallbackForNullZero: interpElec.usedNearestPointFallbackForNullZero,
-        });
-
-        if (interpElec.resolution > 0) {
-          const uResElec = interpElec.resolution / (2 * Math.sqrt(3));
+        if (interpElec.isOutOfCalibratedDomain) {
+          hasOutOfCalibratedDomainPoints = true;
+          pointHasCertifiedElectrical = false;
+          if (interpElec.outOfCalibratedDomainMessage && !budgetWarnings.includes(interpElec.outOfCalibratedDomainMessage)) {
+            budgetWarnings.push(interpElec.outOfCalibratedDomainMessage);
+          }
+        } else if (interpElec.standardUncertainty > 0) {
+          pointHasCertifiedElectrical = true;
           typeBComponents.push({
-            id: 'std_electrical_res',
-            label: `Resolução da Medição Elétrica (${selectedElectricalProfile.id})`,
-            source: `Resolução ${interpElec.resolution} ${selectedElectricalProfile.unit}`,
+            id: 'std_electrical_cert',
+            label: `Incerteza do Certificado Elétrico (${selectedElectricalProfile.id})`,
+            source: `Cert. RBC ${selectedElectricalProfile.certificateNumber} — Perfil ${selectedElectricalProfile.id}`,
             certificateNumber: selectedElectricalProfile.certificateNumber,
             profileId: selectedElectricalProfile.id,
-            rawValue: interpElec.resolution,
+            rawValue: interpElec.expandedUncertainty,
             rawUnit: selectedElectricalProfile.unit,
-            divisorDescription: '2·√3 (Retangular)',
+            kFactor: interpElec.kFactor,
+            divisorDescription: `k = ${interpElec.kFactor.toFixed(2)} (Normal)`,
             sensitivityCoefficient: 1,
-            standardUncertaintyOutputUnit: uResElec,
-            degreesOfFreedom: 'infinite',
+            standardUncertaintyOutputUnit: interpElec.standardUncertainty,
+            degreesOfFreedom: interpElec.effectiveDegreesOfFreedom,
+            referenceCorrection: interpElec.correction,
+            usedNearestPointFallbackForNullZero: interpElec.usedNearestPointFallbackForNullZero,
           });
+
+          // Seção 13.5: Correção elétrica não aplicada na indicação bruta -> componente |C|/√3
+          if (
+            !standardCorrectionAppliedInMeasurement &&
+            interpElec.correction !== null &&
+            Number.isFinite(interpElec.correction) &&
+            Math.abs(interpElec.correction) > 0
+          ) {
+            const absCorrElec = Math.abs(interpElec.correction);
+            typeBComponents.push({
+              id: 'std_electrical_corr',
+              label: `Correção Elétrica de Referência Não Aplicada (${selectedElectricalProfile.id})`,
+              source: `Correção do Cert. ${selectedElectricalProfile.certificateNumber} (${interpElec.correction} ${selectedElectricalProfile.unit}) tratada no orçamento GUM`,
+              certificateNumber: selectedElectricalProfile.certificateNumber,
+              profileId: selectedElectricalProfile.id,
+              rawValue: absCorrElec,
+              rawUnit: selectedElectricalProfile.unit,
+              divisorDescription: '√3 (Retangular — Erro sistemático não corrigido)',
+              sensitivityCoefficient: 1,
+              standardUncertaintyOutputUnit: absCorrElec / Math.sqrt(3),
+              degreesOfFreedom: 'infinite',
+              referenceCorrection: interpElec.correction,
+              uncorrectedSystematicErrorIncluded: true,
+            });
+          }
+
+          if (interpElec.resolution > 0) {
+            const uResElec = interpElec.resolution / (2 * Math.sqrt(3));
+            typeBComponents.push({
+              id: 'std_electrical_res',
+              label: `Resolução da Medição Elétrica (${selectedElectricalProfile.id})`,
+              source: `Resolução ${interpElec.resolution} ${selectedElectricalProfile.unit}`,
+              certificateNumber: selectedElectricalProfile.certificateNumber,
+              profileId: selectedElectricalProfile.id,
+              rawValue: interpElec.resolution,
+              rawUnit: selectedElectricalProfile.unit,
+              divisorDescription: '2·√3 (Retangular)',
+              sensitivityCoefficient: 1,
+              standardUncertaintyOutputUnit: uResElec,
+              degreesOfFreedom: 'infinite',
+            });
+          }
         }
       }
     }
 
-    // 3. Padrões adicionais (B ou C) ou Padrão A simples (sem perfis multifuncionais)
+    // 3. Padrões adicionais (B ou C) ou Padrões simples externos (sem perfis multifuncionais)
     const nonProfileStandards = standards.filter(
       (s) => s && (!multifunctionalStd || s.id !== multifunctionalStd.id),
     );
     const activeSimpleStandards = !multifunctionalStd ? standards.filter(Boolean) : nonProfileStandards;
 
+    let simpleStdCertifiedCount = 0;
     for (const s of activeSimpleStandards) {
       const rawU = parseOptionalFiniteNumber(s.expandedUncertainty);
       const rawK = parseOptionalFiniteNumber(s.kFactor) || 2.0;
@@ -1666,6 +1972,7 @@ export function evaluateTransmitterCalibrationCurve(
       const rawDrift = parseOptionalFiniteNumber(s.drift);
 
       if (rawU !== undefined && rawU > 0) {
+        simpleStdCertifiedCount += 1;
         const uInOut =
           s.uncertaintyUnit === '%'
             ? (rawU * sigCfg.span) / 100
@@ -1683,6 +1990,26 @@ export function evaluateTransmitterCalibrationCurve(
           standardUncertaintyOutputUnit: uInOut / rawK,
           degreesOfFreedom: 'infinite',
         });
+
+        const stdTypeLower = String(s.instrumentType || '').toLowerCase();
+        const isElecStd =
+          stdTypeLower.includes('multimetro') ||
+          stdTypeLower.includes('multímetro') ||
+          stdTypeLower.includes('elétric') ||
+          stdTypeLower.includes('eletric') ||
+          stdTypeLower.includes('miliamper') ||
+          stdTypeLower.includes('corrente') ||
+          stdTypeLower.includes('tensão') ||
+          stdTypeLower.includes('tensao');
+        const isPressStd =
+          stdTypeLower.includes('pressão') ||
+          stdTypeLower.includes('pressao') ||
+          stdTypeLower.includes('manômetro') ||
+          stdTypeLower.includes('manometro') ||
+          stdTypeLower.includes('calibrador');
+
+        if (isElecStd) pointHasCertifiedElectrical = true;
+        if (isPressStd) pointHasCertifiedPressure = true;
       }
       if (rawRes !== undefined && rawRes > 0) {
         typeBComponents.push({
@@ -1714,6 +2041,14 @@ export function evaluateTransmitterCalibrationCurve(
       }
     }
 
+    if (!multifunctionalStd && simpleStdCertifiedCount >= 2) {
+      pointHasCertifiedPressure = true;
+      pointHasCertifiedElectrical = true;
+    } else if (!multifunctionalStd && !isPressureTransmitter && simpleStdCertifiedCount >= 1) {
+      pointHasCertifiedPressure = true;
+      pointHasCertifiedElectrical = true;
+    }
+
     // Se também houver deriva cadastrada no padrão multifuncional
     if (multifunctionalStd) {
       const multiDrift = parseOptionalFiniteNumber(multifunctionalStd.drift);
@@ -1733,20 +2068,21 @@ export function evaluateTransmitterCalibrationCurve(
       }
     }
 
-    // Caso nenhum padrão selecionado possua incerteza de certificado cadastrada:
-    // Regra obrigatória: NÃO transformar ausência de dados em incerteza zero!
-    const hasAnyStandardCertComponent = typeBComponents.some(
-      (c) => c.id === 'std_pressure_cert' || c.id === 'std_electrical_cert' || c.id.startsWith('std_cert_'),
-    );
-    if (!hasAnyStandardCertComponent) {
-      hasMissingStandardUncertaintyData = true;
-      missingStandardUncertaintyWarning =
-        'Padrão selecionado sem dados metrológicos de incerteza (U/k) importados no cadastro. Aplicada estimativa conservadora 4:1 sobre o EMA até atualização do cadastro do padrão.';
+    // Seções 13.1 e 13.2: Validar separadamente presença de padrão de pressão e padrão elétrico
+    if (!pointHasCertifiedPressure) {
+      allPointsHaveCertifiedPressureStd = false;
+    }
+    if (!pointHasCertifiedElectrical) {
+      allPointsHaveCertifiedElectricalStd = false;
+    }
+
+    // Fallback 4:1 removido para novos certificados definitivos de transmissores (Seção 13.1)
+    if ((!pointHasCertifiedPressure || !pointHasCertifiedElectrical) && allowLegacy4To1Fallback) {
       const fallbackUExp = ((effectiveMpe / 100) * sigCfg.span) / 4;
       typeBComponents.push({
         id: 'std_fallback_4to1',
-        label: 'Estimativa Conservadora do Padrão (4:1 sobre EMA — Dados do padrão pendentes)',
-        source: 'Reserva metrológica (evita incerteza zero na ausência de U cadastrado)',
+        label: 'Estimativa Conservadora Legada (4:1 sobre EMA)',
+        source: 'Compatibilidade exclusiva para pré-visualização legada',
         rawValue: Number(fallbackUExp.toFixed(5)),
         rawUnit: sigCfg.unit,
         kFactor: 2.0,
@@ -1779,8 +2115,8 @@ export function evaluateTransmitterCalibrationCurve(
       });
     }
 
-    // 5. Histerese do transmissor no ponto (contabilizada uma única vez como Tipo B retangular)
-    if (pointHysteresis > 0) {
+    // 5. Histerese do transmissor no ponto (contabilizada uma única vez como Tipo B retangular, usando valor não arredondado)
+    if (pointHysteresisRaw > 0) {
       typeBComponents.push({
         id: 'tx_hysteresis',
         label: 'Histerese do Transmissor no Ponto',
@@ -1789,7 +2125,7 @@ export function evaluateTransmitterCalibrationCurve(
         rawUnit: sigCfg.unit,
         divisorDescription: '2·√3 (Retangular)',
         sensitivityCoefficient: 1,
-        standardUncertaintyOutputUnit: pointHysteresis / (2 * Math.sqrt(3)),
+        standardUncertaintyOutputUnit: pointHysteresisRaw / (2 * Math.sqrt(3)),
         degreesOfFreedom: 'infinite',
       });
     }
@@ -1801,11 +2137,8 @@ export function evaluateTransmitterCalibrationCurve(
     const uB = Math.sqrt(sumVarB);
     const uc = Math.sqrt(Math.pow(uA, 2) + sumVarB);
 
-    // Graus de liberdade efetivos via Welch-Satterthwaite (incluindo Tipo A e componentes Tipo B com veff finito)
-    let wsDenom = 0;
-    if (uA > 0 && vA > 0) {
-      wsDenom += Math.pow(uA, 4) / vA;
-    }
+    // Graus de liberdade efetivos via Welch-Satterthwaite (incluindo termos Tipo A direcionais e componentes Tipo B com veff finito)
+    let wsDenom = wsDenomTypeA;
     for (const comp of typeBComponents) {
       if (
         comp.degreesOfFreedom !== 'infinite' &&
@@ -1831,10 +2164,11 @@ export function evaluateTransmitterCalibrationCurve(
       }
     }
 
-    const expandedU = Number((uc * pointK).toFixed(4));
-    const expandedUPct = Number(((expandedU / sigCfg.span) * 100).toFixed(3));
+    const expandedURaw = uc * pointK;
+    const expandedU = Number(expandedURaw.toFixed(4));
+    const expandedUPct = Number(((expandedURaw / sigCfg.span) * 100).toFixed(3));
 
-    // Regra de aprovação preservada (Seção 8): comparação exclusiva entre |errPercentSpan| e tolerância (EMA)
+    // Regra de aprovação preservada (Seções 1 e 13.1): comparação exclusiva entre |errPercentSpan| e tolerância (EMA)
     const pointHasAllConfiguredCycles =
       nAsc >= configuredCycleCount && nDesc >= configuredCycleCount;
     const pass =
@@ -1932,6 +2266,28 @@ export function evaluateTransmitterCalibrationCurve(
     };
   });
 
+  if (isPressureTransmitter && !allPointsHaveCertifiedPressureStd) {
+    budgetWarnings.push(
+      'Ausência de contribuição rastreável certificada do padrão de pressão (ou ponto fora do domínio calibrado do canal de pressão selecionado).',
+    );
+  }
+  if (!allPointsHaveCertifiedElectricalStd) {
+    budgetWarnings.push(
+      'Ausência de contribuição rastreável certificada do padrão elétrico para medição do sinal de saída (ou sinal fora do domínio calibrado).',
+    );
+  }
+
+  const uncertaintyBudgetComplete =
+    rawPts.length > 0 &&
+    allPointsHaveCertifiedPressureStd &&
+    allPointsHaveCertifiedElectricalStd &&
+    !hasOutOfCalibratedDomainPoints;
+  const hasMissingStandardUncertaintyData = !uncertaintyBudgetComplete;
+  const missingStandardUncertaintyWarning =
+    budgetWarnings.length > 0
+      ? `Orçamento de incerteza incompleto para emissão definitiva: ${budgetWarnings.join(' ')}`
+      : undefined;
+
   return {
     points: evaluatedPoints,
     executedCycleCount: maxObservedCycles,
@@ -1954,8 +2310,13 @@ export function evaluateTransmitterCalibrationCurve(
     coverageProbabilityPercent: 95.45,
     selectedPressureProfile,
     selectedElectricalProfile,
+    hasCertifiedPressureStandardContribution: allPointsHaveCertifiedPressureStd,
+    hasCertifiedElectricalStandardContribution: allPointsHaveCertifiedElectricalStd,
+    hasOutOfCalibratedDomainPoints,
+    uncertaintyBudgetComplete,
     hasMissingStandardUncertaintyData,
     missingStandardUncertaintyWarning,
+    uncertaintyAlgorithmVersion: TRANSMITTER_GUM_ALGORITHM_VERSION,
   };
 }
 
@@ -2514,8 +2875,13 @@ export function evaluateCertificateIssuanceEligibility(options: {
           report.pressureRegulatorPoints.length > 0)),
   );
 
+  const uncertaintyBudgetSatisfied = report?.uncertaintyBudgetComplete !== false;
+
   const metrologicalRequirementsSatisfied = Boolean(
-    isCalibratedStatus && !isRncStatus && (!report || (report.approved !== false && hasPoints)),
+    isCalibratedStatus &&
+      !isRncStatus &&
+      uncertaintyBudgetSatisfied &&
+      (!report || (report.approved !== false && hasPoints)),
   );
 
   const hasRequiredRegistrationEvidence = Boolean(
@@ -2582,6 +2948,10 @@ export function evaluateCertificateIssuanceEligibility(options: {
   if (isRncStatus) {
     blockReason =
       'Instrumento reprovado (RNC emitida). Certificados de calibração aprovados não podem ser emitidos para itens reprovados.';
+  } else if (!uncertaintyBudgetSatisfied) {
+    blockReason =
+      report?.uncertaintyBudgetBlockReason ||
+      'Orçamento de incerteza incompleto: dados metrológicos certificados do padrão de pressão e/ou elétrico ausentes ou ponto fora do domínio calibrado.';
   } else if (!metrologicalRequirementsSatisfied) {
     blockReason = 'Preencha e salve a ficha de calibração antes de emitir o certificado.';
   } else if (!hasRequiredRegistrationEvidence) {
@@ -2768,6 +3138,9 @@ export function resolveCalibrationProcedure(options: {
 }): string {
   const { instrumentType, instrument, client, explicitProcedure } = options;
   const trimmedExplicit = String(explicitProcedure || '').trim();
+  if (trimmedExplicit) {
+    return trimmedExplicit;
+  }
 
   const resolvedType = (instrumentType || instrument?.typeSpec || '').toString().toLowerCase();
 
@@ -2781,23 +3154,405 @@ export function resolveCalibrationProcedure(options: {
     return 'PR-MET-CM-004';
   }
   if (resolvedType === 'manometro' || resolvedType === 'manovacuometro') {
-    if (trimmedExplicit === 'PR-002-2017' || trimmedExplicit === 'PR-001-2017') {
-      return trimmedExplicit;
-    }
     return isComaninsStandardGauge(instrument, client) ? 'PR-002-2017' : 'PR-001-2017';
   }
 
-  if (
-    trimmedExplicit === 'PR-001-2017' ||
-    trimmedExplicit === 'PR-002-2017' ||
-    trimmedExplicit === 'PR-MET-BRK-003' ||
-    trimmedExplicit === 'PR-MET-CM-002' ||
-    trimmedExplicit === 'PR-MET-CM-004'
-  ) {
-    return trimmedExplicit;
+  return isComaninsStandardGauge(instrument, client) ? 'PR-002-2017' : 'PR-001-2017';
+}
+
+/**
+ * Seção 2 e 3: Resolve o Tipo / Tecnologia do instrumento exibido no certificado,
+ * priorizando o snapshot gravado na ficha de calibração (report.instrumentTechnology),
+ * depois o cadastro do instrumento (instrument.instrumentTechnology), e por fim "Não informado".
+ * Jamais assume "Analógico" automaticamente para registros sem tecnologia informada.
+ */
+export function resolveInstrumentTechnology(
+  report?: Partial<CalibrationReport> | null,
+  instrument?: Partial<Instrument> | null,
+): string {
+  const fromReport = String(report?.instrumentTechnology || '').trim();
+  if (fromReport) return fromReport;
+  const fromInst = String(instrument?.instrumentTechnology || '').trim();
+  if (fromInst) return fromInst;
+  return 'Não informado';
+}
+
+/**
+ * Seção 12: Formata a tolerância (EMA / MPE) exibida nos Itens 2 e 8 do certificado.
+ * Para transmissores, onde o MPE representa percentual do span do sinal de saída,
+ * exibe "±{mpe}% do span" (priorizando report.mpe sobre instrument.mpe).
+ * Para os demais instrumentos, preserva "±{mpe} {unit}".
+ */
+export function formatCertificateToleranceMpe(options: {
+  report?: Partial<CalibrationReport> | null;
+  instrument?: Partial<Instrument> | null;
+  instrumentType?: InstrumentType | string | null;
+}): string {
+  const { report, instrument, instrumentType } = options;
+  const resolvedType = String(
+    instrumentType || report?.instrumentType || instrument?.typeSpec || '',
+  )
+    .trim()
+    .toLowerCase();
+  const rawMpe =
+    report?.mpe !== undefined && report?.mpe !== null
+      ? Number(report.mpe)
+      : instrument?.mpe !== undefined && instrument?.mpe !== null
+        ? Number(instrument.mpe)
+        : 0.5;
+  const formattedMpe = Number.isFinite(rawMpe) ? String(rawMpe).replace('.', ',') : '0,5';
+
+  if (resolvedType === 'transmissor') {
+    return `±${formattedMpe}% do span`;
+  }
+  const unit = String(instrument?.unit || '').trim();
+  return unit ? `±${formattedMpe} ${unit}` : `±${formattedMpe}`;
+}
+
+export const TRANSMITTER_NORMATIVE_REFERENCE_OPTIONS = [
+  'IEC 62828-1 / IEC 62828-2 / JCGM 100 (GUM)',
+  'IEC 62828-1 / JCGM 100 (GUM)',
+  'IEC 62828-1:2026 / IEC 62828-2:2026 / JCGM 100 (GUM)',
+  'IEC 62828-1:2026',
+  'IEC 62828-2:2026',
+  'JCGM 100 — GUM',
+  'IEC 60770-1 / JCGM 100 (GUM)',
+  'Procedimento Interno COMANINS PR-MET-BRK-003',
+] as const;
+
+/**
+ * Seção 9: Resolve a referência normativa aplicável para transmissores de processo,
+ * removendo OIML R 115 e aplicando IEC 62828-2 somente quando a variável de entrada for pressão.
+ */
+export function resolveTransmitterNormativeReferences(options?: {
+  pvUnit?: string | null;
+  category?: string | null;
+  explicitNorm?: string | null;
+}): { defaultNorm: string; availableNorms: string[] } {
+  const explicit = String(options?.explicitNorm || '').trim();
+  const isPressure =
+    isRecognizedPressureUnit(options?.pvUnit) ||
+    (!options?.pvUnit && options?.category === 'pressure');
+
+  const defaultNorm = isPressure
+    ? 'IEC 62828-1 / IEC 62828-2 / JCGM 100 (GUM)'
+    : 'IEC 62828-1 / JCGM 100 (GUM)';
+
+  const availableNorms = isPressure
+    ? [...TRANSMITTER_NORMATIVE_REFERENCE_OPTIONS]
+    : TRANSMITTER_NORMATIVE_REFERENCE_OPTIONS.filter((n) => !n.includes('62828-2'));
+
+  if (explicit && !explicit.toUpperCase().includes('OIML R 115')) {
+    return {
+      defaultNorm: explicit,
+      availableNorms: availableNorms.includes(explicit as any)
+        ? [...availableNorms]
+        : [explicit, ...availableNorms],
+    };
   }
 
-  return isComaninsStandardGauge(instrument, client) ? 'PR-002-2017' : 'PR-001-2017';
+  return {
+    defaultNorm,
+    availableNorms: [...availableNorms],
+  };
+}
+
+/**
+ * Seção 10: Gera descrição dinâmica e fidedigna do método de calibração executado.
+ * Para transmissores, reflete o número real de ciclos executados, a grandeza de entrada,
+ * a faixa calibrada, o sinal elétrico efetivamente medido (sem declarar calibração do
+ * protocolo HART quando apenas a saída analógica 4-20 mA foi avaliada) e o procedimento.
+ */
+export function buildDefaultCalibrationMethodDescription(options: {
+  instrumentType?: InstrumentType | string | null;
+  report?: Partial<CalibrationReport> | null;
+  instrument?: Partial<Instrument> | null;
+  cycleCount?: number;
+  procedure?: string | null;
+  normativeRef?: string | null;
+  fallbackMethodology?: string | null;
+}): string {
+  const { instrumentType, report, instrument, cycleCount, procedure, normativeRef, fallbackMethodology } = options;
+  const explicitDesc = String(
+    report?.calibrationMethodDescription || instrument?.calibrationMethodDescription || '',
+  ).trim();
+  if (explicitDesc) {
+    return explicitDesc;
+  }
+
+  const resolvedType = String(
+    instrumentType || report?.instrumentType || instrument?.typeSpec || '',
+  )
+    .trim()
+    .toLowerCase();
+
+  if (resolvedType === 'transmissor') {
+    const pvUnit = String(instrument?.unit || '').trim();
+    const isPressure = isRecognizedPressureUnit(pvUnit) || instrument?.category === 'pressure';
+    const inputQuantityLabel = isPressure ? 'pressão' : 'variável de processo (temperatura/sinal simulado)';
+    const effMin =
+      report?.calibrationRangeMin !== undefined
+        ? report.calibrationRangeMin
+        : instrument?.calibrationRangeMin !== undefined
+          ? instrument.calibrationRangeMin
+          : instrument?.rangeMin ?? 0;
+    const effMax =
+      report?.calibrationRangeMax !== undefined
+        ? report.calibrationRangeMax
+        : instrument?.calibrationRangeMax !== undefined
+          ? instrument.calibrationRangeMax
+          : instrument?.rangeMax ?? 100;
+    const rawSignal = String(
+      report?.outputSignal || instrument?.outputSignal || '4 a 20 mA DC (HART)',
+    ).trim();
+    const sigParams = getTransmitterSignalParameters(rawSignal);
+    const measuredElectricalDesc =
+      sigParams.unit === 'mA'
+        ? 'sinal analógico de saída em corrente contínua (4 a 20 mA DC)'
+        : `sinal analógico de saída em tensão contínua (${sigParams.lrv.toFixed(0)} a ${sigParams.urv.toFixed(0)} V DC)`;
+
+    const resolvedCycles =
+      cycleCount ||
+      report?.transmitterCycleCount ||
+      (Array.isArray(report?.transmitterPoints) &&
+      report!.transmitterPoints.some(
+        (tp) =>
+          parseOptionalFiniteNumber(tp?.measuredMaAsc3) !== undefined ||
+          (Array.isArray(tp?.cycles) && tp.cycles.some((c) => c.cycleNumber === 3 && c.ascending !== undefined)),
+      )
+        ? 3
+        : Array.isArray(report?.transmitterPoints) &&
+            report!.transmitterPoints.some(
+              (tp) =>
+                parseOptionalFiniteNumber(tp?.measuredMaAsc2) !== undefined ||
+                (Array.isArray(tp?.cycles) && tp.cycles.some((c) => c.cycleNumber === 2 && c.ascending !== undefined)),
+            )
+          ? 2
+          : 1);
+
+    const cycleLabel =
+      resolvedCycles === 1
+        ? '1 ciclo completo (ascendente e descendente)'
+        : `${resolvedCycles} ciclos completos (ascendente e descendente)`;
+
+    const pointCount =
+      Array.isArray(report?.transmitterPoints) && report!.transmitterPoints.length > 0
+        ? report!.transmitterPoints.length
+        : 5;
+
+    const procCode =
+      String(procedure || report?.calibrationProcedure || instrument?.calibrationProcedure || '').trim() ||
+      'PR-MET-BRK-003';
+    const normCode =
+      String(normativeRef || report?.metrologicalNorm || instrument?.metrologicalNorm || '').trim() ||
+      resolveTransmitterNormativeReferences({ pvUnit, category: instrument?.category }).defaultNorm;
+
+    return `Calibração realizada por comparação direta entre a grandeza de entrada (${inputQuantityLabel}) aplicada/referenciada na faixa de ${String(effMin).replace('.', ',')} a ${String(effMax).replace('.', ',')} ${pvUnit} e a medição simultânea do ${measuredElectricalDesc}, distribuída em ${pointCount} pontos ao longo do span com ${cycleLabel}, conforme procedimento ${procCode} e diretrizes ${normCode}.`;
+  }
+
+  return String(fallbackMethodology || '').trim();
+}
+
+/**
+ * Seção 7: Formata a Data de Calibração exibida no certificado sem jamais usar a data atual do navegador.
+ */
+export function formatCertificateCalibrationDateDisplay(options: {
+  report?: Partial<CalibrationReport> | null;
+  instrument?: Partial<Instrument> | null;
+}): string {
+  const rawDate = String(options.report?.date || options.instrument?.lastCalibrationDate || '').trim();
+  if (!rawDate) {
+    return 'Pendente de regularização administrativa';
+  }
+  if (/^\d{4}-\d{2}-\d{2}/.test(rawDate)) {
+    const [y, m, d] = rawDate.slice(0, 10).split('-');
+    return `${d}/${m}/${y}`;
+  }
+  return rawDate;
+}
+
+/**
+ * Seção 7: Formata a Data de Emissão do certificado utilizando o timestamp persistido (certificateIssuedAt).
+ * Jamais utiliza new Date().toLocaleDateString('pt-BR'). Para certificados legados sem certificateIssuedAt,
+ * utiliza evidência persistida confiável (updatedAt ou date da ficha) sem fabricar a data atual.
+ */
+export function formatCertificateIssuedDateDisplay(options: {
+  report?: Partial<CalibrationReport> | null;
+  instrument?: Partial<Instrument> | null;
+}): { dateText: string; isPendingRegularization: boolean } {
+  const { report, instrument } = options;
+  const rawIssued = String(
+    report?.certificateIssuedAt ||
+      report?.certificateRevisedAt ||
+      report?.updatedAt ||
+      report?.date ||
+      instrument?.lastCalibrationDate ||
+      '',
+  ).trim();
+
+  if (!rawIssued) {
+    return {
+      dateText: 'Pendente de registro de emissão',
+      isPendingRegularization: true,
+    };
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}/.test(rawIssued)) {
+    const [y, m, d] = rawIssued.slice(0, 10).split('-');
+    return {
+      dateText: `${d}/${m}/${y}`,
+      isPendingRegularization: false,
+    };
+  }
+
+  const parsed = new Date(rawIssued);
+  if (!Number.isNaN(parsed.getTime())) {
+    const iso = parsed.toISOString().slice(0, 10);
+    const [y, m, d] = iso.split('-');
+    return {
+      dateText: `${d}/${m}/${y}`,
+      isPendingRegularization: false,
+    };
+  }
+
+  return {
+    dateText: rawIssued,
+    isPendingRegularization: false,
+  };
+}
+
+/**
+ * Seção 15: Verifica se o relatório de calibração de um transmissor já possui os resultados
+ * metrológicos por ponto (médias, erro, histerese, repetibilidade, U, k, veff) persistidos,
+ * evitando recálculo silencioso ao visualizar ou imprimir certificados finalizados.
+ */
+export function hasPersistedTransmitterCurveEvaluation(
+  report?: Partial<CalibrationReport> | null,
+): boolean {
+  if (!report || !Array.isArray(report.transmitterPoints) || report.transmitterPoints.length === 0) {
+    return false;
+  }
+  if (report.uncertaintyAlgorithmVersion) {
+    return true;
+  }
+  return report.transmitterPoints.every(
+    (tp) =>
+      tp &&
+      tp.expandedUncertainty !== undefined &&
+      tp.expandedUncertainty !== null &&
+      Number.isFinite(Number(tp.expandedUncertainty)) &&
+      tp.coverageFactor !== undefined &&
+      tp.coverageFactor !== null &&
+      Number.isFinite(Number(tp.coverageFactor)),
+  );
+}
+
+/**
+ * Seção 17: Formata a exibição de um padrão de referência na Seção 7 do Certificado de Calibração.
+ * Quando o padrão multifuncional BPC-070-36 é utilizado em um transmissor, lista o equipamento uma
+ * única vez informando exclusivamente as funções/canais efetivamente utilizados (ex.: canal de pressão
+ * C2 e perfil elétrico mA-measure), seus respectivos certificados (R5256.08.26 e R5255.08.26) e suas
+ * faixas metrológicas calibradas.
+ */
+export function formatStandardForCertificateSection7(
+  std: ReferenceStandard,
+  options?: {
+    instrumentType?: string | null;
+    report?: Partial<CalibrationReport> | null;
+    instrument?: Partial<Instrument> | null;
+  },
+): {
+  identificationTitle: string;
+  certificateLabel: string;
+  labAndValidityLabel: string;
+  usedChannelsSummary?: string;
+} {
+  const report = options?.report;
+  const instrument = options?.instrument;
+  const resolvedType = String(
+    options?.instrumentType || report?.instrumentType || instrument?.typeSpec || '',
+  )
+    .trim()
+    .toLowerCase();
+
+  const fmtValDate = (raw?: string) => {
+    const s = String(raw || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+      const [y, m, d] = s.slice(0, 10).split('-');
+      return `${d}/${m}/${y}`;
+    }
+    return s || 'N/A';
+  };
+
+  if (isBpc07036Standard(std) && resolvedType === 'transmissor') {
+    const effStd = (resolveEffectiveStandardWithProfiles(std) || std) as ReferenceStandard;
+    const profiles = Array.isArray(effStd.metrologicalProfiles) ? effStd.metrologicalProfiles : [];
+
+    const effMin =
+      report?.calibrationRangeMin ?? instrument?.calibrationRangeMin ?? instrument?.rangeMin ?? 0;
+    const effMax =
+      report?.calibrationRangeMax ?? instrument?.calibrationRangeMax ?? instrument?.rangeMax ?? 100;
+    const pvUnit = instrument?.unit || '';
+    const outSignal = report?.outputSignal || instrument?.outputSignal || '4 a 20 mA DC (HART)';
+
+    const pressProf =
+      report?.usedPressureProfileSnapshot ||
+      (report?.selectedPressureProfileId
+        ? profiles.find((p) => p.id.toUpperCase() === String(report.selectedPressureProfileId).trim().toUpperCase())
+        : null) ||
+      suggestPressureProfileForTransmitter({
+        standard: effStd,
+        rangeMin: effMin,
+        rangeMax: effMax,
+        pvUnit,
+        preferredProfileId: report?.selectedPressureProfileId,
+      }).selectedProfile;
+
+    const elecProf =
+      report?.usedElectricalProfileSnapshot ||
+      resolveElectricalProfileForSignal({
+        standard: effStd,
+        outputSignal: outSignal,
+        preferredProfileId: report?.selectedElectricalProfileId,
+        mode: 'measure',
+      });
+
+    const channelParts: string[] = [];
+    const certParts: string[] = [];
+
+    if (pressProf) {
+      const dom = getProfileCalibratedDomain(pressProf);
+      channelParts.push(
+        `Pressão Canal ${pressProf.id} (${dom.minCalibratedRef} a ${dom.maxCalibratedRef} ${pressProf.unit}, Cert. ${pressProf.certificateNumber})`,
+      );
+      certParts.push(`${pressProf.certificateNumber} (Pressão — Canal ${pressProf.id})`);
+    }
+    if (elecProf) {
+      const dom = getProfileCalibratedDomain(elecProf);
+      const modeLabel = elecProf.quantity === 'current' ? 'Medição mA DC' : 'Medição V DC';
+      channelParts.push(
+        `Elétrico ${modeLabel} [${elecProf.id}] (${dom.minCalibratedRef} a ${dom.maxCalibratedRef} ${elecProf.unit}, Cert. ${elecProf.certificateNumber})`,
+      );
+      certParts.push(`${elecProf.certificateNumber} (${modeLabel})`);
+    }
+
+    return {
+      identificationTitle: `[TAG: ${BPC_070_36_TAG}] Calibrador Multifuncional de Processo Presys PC-507 (Série: ${effStd.serialNumber || '352.08.26'})`,
+      certificateLabel:
+        certParts.length > 0
+          ? certParts.join(' / ')
+          : `${BPC_070_36_PRESSURE_CERT} / ${BPC_070_36_ELECTRICAL_CERT}`,
+      labAndValidityLabel: `Lab.: ${effStd.rbcLab || 'Presys — PRYME LAB (CAL 0193)'} | Val.: ${fmtValDate(effStd.expirationDate)}`,
+      usedChannelsSummary:
+        channelParts.length > 0 ? `Funções utilizadas: ${channelParts.join(' | ')}` : undefined,
+    };
+  }
+
+  return {
+    identificationTitle: `${std.identification ? `[TAG: ${std.identification}] ` : ''}${std.instrumentType}${std.range ? ` (${std.range})` : ''}`,
+    certificateLabel: std.certificateNumber,
+    labAndValidityLabel: `Lab.: ${std.rbcLab} | Val.: ${fmtValDate(std.expirationDate)}`,
+  };
 }
 
 export interface CalibrationAuditLog {

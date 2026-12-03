@@ -23,7 +23,7 @@ import {
   QueryDocumentSnapshot
 , runTransaction, writeBatch } from "firebase/firestore";
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Client, Instrument, InstrumentType, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan, CALIBRATION_LOCATION_FIELD, CALIBRATION_LOCATION_LABORATORY, EnvironmentalConditionStatus, RegistrationEvidenceType, evaluateEnvironmentalCompliance, isFieldCalibrationModality, parseOptionalFiniteNumber, evaluateTransmitterCalibrationCurve } from '../types';
+import { Client, Instrument, InstrumentType, InstrumentTechnology, StandardMetrologicalProfile, TRANSMITTER_GUM_ALGORITHM_VERSION, buildDefaultCalibrationMethodDescription, resolveInstrumentTechnology, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan, CALIBRATION_LOCATION_FIELD, CALIBRATION_LOCATION_LABORATORY, EnvironmentalConditionStatus, RegistrationEvidenceType, evaluateEnvironmentalCompliance, isFieldCalibrationModality, parseOptionalFiniteNumber, evaluateTransmitterCalibrationCurve } from '../types';
 import { generateAuthKey } from '../utils/authKey';
 import { trackFirebaseOp } from './firebaseTelemetry';
 import { readPortalFastCache, writePortalFastCache, DEFAULT_FAST_CACHE_MAX_AGE_MS } from './portalFastCache';
@@ -1706,6 +1706,11 @@ export async function saveCalibrationDoc(data: {
   selectedPressureProfileId?: string;
   selectedElectricalProfileId?: string;
   pressureChannelConfirmed?: boolean;
+  instrumentTechnology?: InstrumentTechnology | string;
+  calibrationMethodDescription?: string;
+  calibrationProcedureRevision?: string;
+  manufacturerAccuracyClass?: string;
+  standardCorrectionAppliedInMeasurement?: boolean;
 }, activeInst: Instrument): Promise<{ report: CalibrationReport; instrument: Instrument }> {
   let maxError = 0;
   let maxHysteresis = 0;
@@ -1716,6 +1721,11 @@ export async function saveCalibrationDoc(data: {
   let resolvedCoverageProbabilityPercent: number | undefined = data.coverageProbabilityPercent;
   let resolvedSelectedPressureProfileId: string | undefined = data.selectedPressureProfileId;
   let resolvedSelectedElectricalProfileId: string | undefined = data.selectedElectricalProfileId;
+  let resolvedUncertaintyAlgorithmVersion: string | undefined = undefined;
+  let resolvedUncertaintyBudgetComplete: boolean | undefined = undefined;
+  let resolvedUncertaintyBudgetBlockReason: string | undefined = undefined;
+  let resolvedUsedPressureProfileSnapshot: StandardMetrologicalProfile | undefined = undefined;
+  let resolvedUsedElectricalProfileSnapshot: StandardMetrologicalProfile | undefined = undefined;
 
   const administrativeReplacement = activeInst.adminCalibrationReplacementPending === true;
   if (administrativeReplacement) {
@@ -1949,11 +1959,19 @@ export async function saveCalibrationDoc(data: {
       standards: data.referenceStandards || [],
       selectedPressureProfileId: data.selectedPressureProfileId,
       selectedElectricalProfileId: data.selectedElectricalProfileId,
+      standardCorrectionAppliedInMeasurement: data.standardCorrectionAppliedInMeasurement === true,
+      allowLegacy4To1Fallback: false,
     });
     if (data.approved !== false && !txEval.allRequiredReadingsFilled) {
       throw new Error(
         txEval.missingReadingMessage ||
           `Existem leituras obrigatórias ausentes nos ${configuredCycles} ciclos configurados do transmissor. Preencha todas as leituras ascendentes e descendentes antes de finalizar.`,
+      );
+    }
+    if (data.approved !== false && !txEval.uncertaintyBudgetComplete) {
+      throw new Error(
+        txEval.missingStandardUncertaintyWarning ||
+          'Bloqueio Metrológico (GUM / ISO 17025): O orçamento de incerteza está incompleto por ausência de contribuição certificada do padrão de pressão e/ou do padrão elétrico (ou ponto fora do domínio calibrado). A emissão definitiva do certificado não pode ser concluída sem os dados metrológicos dos dois padrões.',
       );
     }
     processedTransmitterPoints = txEval.points;
@@ -1966,6 +1984,11 @@ export async function saveCalibrationDoc(data: {
     resolvedCoverageProbabilityPercent = txEval.coverageProbabilityPercent;
     resolvedSelectedPressureProfileId = txEval.selectedPressureProfile?.id || data.selectedPressureProfileId;
     resolvedSelectedElectricalProfileId = txEval.selectedElectricalProfile?.id || data.selectedElectricalProfileId;
+    resolvedUncertaintyAlgorithmVersion = txEval.uncertaintyAlgorithmVersion || TRANSMITTER_GUM_ALGORITHM_VERSION;
+    resolvedUncertaintyBudgetComplete = txEval.uncertaintyBudgetComplete;
+    resolvedUncertaintyBudgetBlockReason = txEval.missingStandardUncertaintyWarning;
+    resolvedUsedPressureProfileSnapshot = txEval.selectedPressureProfile || undefined;
+    resolvedUsedElectricalProfileSnapshot = txEval.selectedElectricalProfile || undefined;
     if (txEval.maxExpandedUncertainty > 0) {
       data.maxExpandedUncertainty = txEval.maxExpandedUncertainty;
       data.expandedUncertaintyPct = txEval.maxExpandedUncertaintyPercentSpan;
@@ -2133,6 +2156,29 @@ export async function saveCalibrationDoc(data: {
       ? String(data.environmentalConditionJustification || '').trim() || undefined
       : undefined;
 
+  const resolvedInstrumentTechnology = resolveInstrumentTechnology(
+    { instrumentTechnology: data.instrumentTechnology },
+    activeInst,
+  );
+  const resolvedCalibrationMethodDescription =
+    String(data.calibrationMethodDescription || '').trim() ||
+    (data.instrumentType === 'transmissor'
+      ? buildDefaultCalibrationMethodDescription({
+          instrumentType: data.instrumentType,
+          instrument: activeInst,
+          cycleCount: resolvedTransmitterCycleCount,
+          procedure: data.calibrationProcedure,
+          normativeRef: data.metrologicalNorm,
+          report: {
+            outputSignal: data.outputSignal,
+            calibrationRangeMin: data.calibrationRangeMin,
+            calibrationRangeMax: data.calibrationRangeMax,
+            transmitterPoints: processedTransmitterPoints,
+            transmitterCycleCount: resolvedTransmitterCycleCount,
+          },
+        })
+      : activeInst.calibrationMethodDescription || undefined);
+
   const reportId = 'r_' + Date.now();
   const generatedAuthKey = generateAuthKey();
   const report: CalibrationReport = {
@@ -2159,6 +2205,12 @@ export async function saveCalibrationDoc(data: {
     selectedPressureProfileId: resolvedSelectedPressureProfileId,
     selectedElectricalProfileId: resolvedSelectedElectricalProfileId,
     pressureChannelConfirmed: data.pressureChannelConfirmed,
+    uncertaintyAlgorithmVersion: resolvedUncertaintyAlgorithmVersion,
+    uncertaintyBudgetComplete: resolvedUncertaintyBudgetComplete,
+    uncertaintyBudgetBlockReason: resolvedUncertaintyBudgetBlockReason,
+    standardCorrectionAppliedInMeasurement: data.standardCorrectionAppliedInMeasurement,
+    usedPressureProfileSnapshot: resolvedUsedPressureProfileSnapshot,
+    usedElectricalProfileSnapshot: resolvedUsedElectricalProfileSnapshot,
     maxExpandedUncertainty:
       data.maxExpandedUncertainty !== undefined && !isNaN(Number(data.maxExpandedUncertainty))
         ? Number(data.maxExpandedUncertainty)
@@ -2201,7 +2253,11 @@ export async function saveCalibrationDoc(data: {
     registrationEvidenceType: data.registrationEvidenceType || activeInst.registrationEvidenceType,
     registrationEvidenceSource: data.registrationEvidenceSource || activeInst.registrationEvidenceSource,
     instrumentType: data.instrumentType,
+    instrumentTechnology: resolvedInstrumentTechnology,
     metrologicalNorm: data.metrologicalNorm,
+    calibrationMethodDescription: resolvedCalibrationMethodDescription,
+    calibrationProcedureRevision: data.calibrationProcedureRevision || activeInst.calibrationProcedureRevision,
+    manufacturerAccuracyClass: data.manufacturerAccuracyClass || activeInst.manufacturerAccuracyClass,
     sensorType: data.sensorType,
     outputSignal: data.outputSignal,
     setPoint: data.setPoint,
@@ -2277,7 +2333,11 @@ export async function saveCalibrationDoc(data: {
     lastCalibrationDate: report.date,
     nextCalibrationDate: nextCal.toISOString().split('T')[0],
     ...(data.instrumentType ? { typeSpec: data.instrumentType } : {}),
+    ...(resolvedInstrumentTechnology ? { instrumentTechnology: resolvedInstrumentTechnology } : {}),
     ...(data.metrologicalNorm ? { metrologicalNorm: data.metrologicalNorm } : {}),
+    ...(resolvedCalibrationMethodDescription ? { calibrationMethodDescription: resolvedCalibrationMethodDescription } : {}),
+    ...(data.calibrationProcedureRevision ? { calibrationProcedureRevision: data.calibrationProcedureRevision } : {}),
+    ...(data.manufacturerAccuracyClass ? { manufacturerAccuracyClass: data.manufacturerAccuracyClass } : {}),
     ...(data.sensorType ? { sensorType: data.sensorType } : {}),
     ...(data.outputSignal ? { outputSignal: data.outputSignal } : {}),
     ...(data.setPoint !== undefined ? { setPoint: data.setPoint } : {}),
@@ -2319,7 +2379,11 @@ export async function saveCalibrationDoc(data: {
     lastCalibrationDate: report.date,
     nextCalibrationDate: updatedInst.nextCalibrationDate,
     typeSpec: data.instrumentType,
+    instrumentTechnology: resolvedInstrumentTechnology,
     metrologicalNorm: data.metrologicalNorm,
+    calibrationMethodDescription: resolvedCalibrationMethodDescription,
+    calibrationProcedureRevision: data.calibrationProcedureRevision,
+    manufacturerAccuracyClass: data.manufacturerAccuracyClass,
     sensorType: data.sensorType,
     outputSignal: data.outputSignal,
     setPoint: data.setPoint,
@@ -2492,6 +2556,60 @@ export async function saveCalibrationDoc(data: {
   }
 
   return { report: cleanReport, instrument: resolvedInstrument };
+}
+
+export async function recordCertificateFirstIssuance(
+  instrumentId: string,
+  reportId?: string,
+  emitterName?: string,
+): Promise<{ certificateIssuedAt: string; reportId?: string } | null> {
+  if (!instrumentId) return null;
+  try {
+    const token = await auth.currentUser?.getIdToken();
+    if (token) {
+      const response = await fetch(
+        `/api/internal/certificates/${encodeURIComponent(instrumentId)}/issue`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ reportId }),
+        },
+      );
+      if (response.ok) {
+        const data = await response.json();
+        return {
+          certificateIssuedAt: String(data.certificateIssuedAt || new Date().toISOString()),
+          reportId: data.reportId || reportId,
+        };
+      }
+    }
+    if (reportId) {
+      const nowIso = new Date().toISOString();
+      const reportRef = doc(db, 'calibrationReports', reportId);
+      const snap = await getDoc(reportRef);
+      if (snap.exists()) {
+        const existing = snap.data();
+        if (existing?.certificateIssuedAt) {
+          return {
+            certificateIssuedAt: String(existing.certificateIssuedAt),
+            reportId,
+          };
+        }
+        await updateDoc(reportRef, {
+          certificateIssuedAt: nowIso,
+          ...(emitterName ? { certificateIssuedBy: emitterName } : {}),
+          updatedAt: nowIso,
+        });
+        return { certificateIssuedAt: nowIso, reportId };
+      }
+    }
+  } catch (err) {
+    console.warn('Could not persist certificateIssuedAt:', err);
+  }
+  return null;
 }
 
 export interface CalibrationReopenResult {

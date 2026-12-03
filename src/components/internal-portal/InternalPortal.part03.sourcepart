@@ -1136,7 +1136,7 @@
                                 </div>
                                 <div>
                                   <label className="block text-slate-600 font-bold mb-1">
-                                    Span Elétrico
+                                    Limites e Span Elétrico (LRV / URV / Span)
                                   </label>
                                   <input
                                     type="text"
@@ -1148,7 +1148,7 @@
                                 <div className="col-span-full grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                                   <div>
                                     <label className="block text-slate-600 font-bold mb-1">
-                                      Classe de Exatidão / Norma *
+                                      Critério de Aceitação Adotado (% do Span) *
                                     </label>
                                     <select
                                       required
@@ -1175,22 +1175,22 @@
                                       className="w-full bg-white border border-slate-300 rounded px-2.5 py-1.5 text-slate-900 focus:ring-1 focus:ring-royal-blue font-mono font-bold"
                                     >
                                       <option value="Classe 0.075 (Transmissor)">
-                                        Classe 0,075 (±0.075% Span) - IEC 60770
+                                        Critério ±0,075% do Span (IEC 62828 / IEC 60770)
                                       </option>
                                       <option value="Classe 0.1 (Transmissor)">
-                                        Classe 0,10 (±0.10% Span) - IEC 60770
+                                        Critério ±0,10% do Span (IEC 62828 / IEC 60770)
                                       </option>
                                       <option value="Classe 0.2 (Transmissor)">
-                                        Classe 0,20 (±0.20% Span) - IEC 60770
+                                        Critério ±0,20% do Span (IEC 62828 / IEC 60770)
                                       </option>
                                       <option value="Classe 0.25 (Transmissor)">
-                                        Classe 0,25 (±0.25% Span) - IEC 60770
+                                        Critério ±0,25% do Span (IEC 62828 / IEC 60770)
                                       </option>
                                       <option value="Classe 0.5 (Transmissor)">
-                                        Classe 0,50 (±0.50% Span) - IEC 60770
+                                        Critério ±0,50% do Span (IEC 62828 / IEC 60770)
                                       </option>
                                       <option value="Classe 1.0 (Transmissor)">
-                                        Classe 1,0 (±1.00% Span) - IEC 60770
+                                        Critério ±1,00% do Span (IEC 62828 / IEC 60770)
                                       </option>
                                     </select>
                                   </div>
@@ -4706,7 +4706,15 @@
                             </h1>
                             <h2 className="font-bold text-lg text-slate-900 mt-1 uppercase">
                               CERTIFICADO DE CALIBRAÇÃO Nº {certNumber}
+                              {report?.certificateRevision && Number(report.certificateRevision) > 0
+                                ? ` — Revisão ${String(report.certificateRevision).padStart(2, "0")}`
+                                : ""}
                             </h2>
+                            {report?.certificateRevision && Number(report.certificateRevision) > 0 && (
+                              <p className="text-[9px] font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-0.5 inline-block mt-0.5">
+                                Este documento substitui a versão anterior do certificado {certNumber}
+                              </p>
+                            )}
                             <p className="text-[10px] font-bold mt-1 font-mono text-slate-800">
                               Chave de Autenticidade (QRCode):{" "}
                               <span className="bg-slate-100 px-1.5 py-0.5 rounded border border-slate-300 font-extrabold text-blue-900 tracking-wider select-all">
@@ -4844,7 +4852,7 @@
                               </p>
                               <p>
                                 <span className="font-bold">Tipo:</span>{" "}
-                                ANALOGICO
+                                {resolveInstrumentTechnology(report, inst)}
                               </p>
                               <p>
                                 <span className="font-bold">Faixa Nominal:</span>{" "}
@@ -4864,7 +4872,11 @@
                                 <span className="font-bold">
                                   Tolerância (MPE):
                                 </span>{" "}
-                                ±{inst.mpe} {inst.unit}
+                                {formatCertificateToleranceMpe({
+                                  report,
+                                  instrument: inst,
+                                  instrumentType: certificateInstrumentType,
+                                })}
                               </p>
                               {hasSubdivision && (
                                 <p>
@@ -4889,7 +4901,15 @@
                                     inst.dataEntrada ||
                                     (inst as any).dateOfIntake ||
                                     (inst as any).dataDaEntrada;
-                                  if (!raw) return "Não informada";
+                                  const effLoc = resolveEffectiveCalibrationLocation({
+                                    report,
+                                    instrument: inst,
+                                  });
+                                  if (!raw) {
+                                    return isFieldCalibrationModality(effLoc)
+                                      ? "Não aplicável (Calibração em campo)"
+                                      : "Não informada";
+                                  }
                                   if (raw.includes("-")) {
                                     const p = raw.split("-");
                                     if (p.length === 3 && p[0].length === 4)
@@ -4902,28 +4922,19 @@
                                 <span className="font-bold">
                                   Data de calibração:
                                 </span>{" "}
-                                {(() => {
-                                  const raw =
-                                    (inst as any).calibrationDate ||
-                                    inst.lastCalibrationDate ||
-                                    (inst as any).date;
-                                  if (!raw)
-                                    return new Date().toLocaleDateString(
-                                      "pt-BR",
-                                    );
-                                  if (raw.includes("-")) {
-                                    const p = raw.split("-");
-                                    if (p.length === 3 && p[0].length === 4)
-                                      return `${p[2]}/${p[1]}/${p[0]}`;
-                                  }
-                                  return raw;
-                                })()}
+                                {formatCertificateCalibrationDateDisplay({
+                                  report,
+                                  instrument: inst,
+                                })}
                               </p>
                               <p>
                                 <span className="font-bold">
                                   Data de emissão:
                                 </span>{" "}
-                                {new Date().toLocaleDateString("pt-BR")}
+                                {formatCertificateIssuedDateDisplay({
+                                  report,
+                                  instrument: inst,
+                                }).dateText}
                               </p>
                             </div>
                             <p className="pl-4 mt-1">
@@ -4935,6 +4946,26 @@
                                 instrument: inst,
                               })}
                             </p>
+                            {report?.certificateRevision && Number(report.certificateRevision) > 0 && (
+                              <div className="pl-4 mt-1 text-[10px] text-slate-700 bg-slate-50 border border-slate-200 rounded p-1.5 space-y-0.5">
+                                <p>
+                                  <span className="font-bold">Revisão do Certificado:</span>{" "}
+                                  Revisão {String(report.certificateRevision).padStart(2, "0")}
+                                  {report.certificateRevisedAt
+                                    ? ` (${formatDateBR(String(report.certificateRevisedAt).split("T")[0])})`
+                                    : ""}
+                                  {report.certificateRevisedBy
+                                    ? ` — Emitida por: ${report.certificateRevisedBy}`
+                                    : ""}
+                                </p>
+                                {report.certificateRevisionReason && (
+                                  <p>
+                                    <span className="font-bold">Motivo da revisão:</span>{" "}
+                                    {report.certificateRevisionReason}
+                                  </p>
+                                )}
+                              </div>
+                            )}
                           </div>
 
                           {(() => {
@@ -4987,34 +5018,61 @@
                             <p className="font-bold text-sm uppercase mb-1">
                               5. Resumo do Método de Calibração:
                             </p>
-                            <div className="pl-4">
-                              <p>
-                                <span className="font-bold">
-                                  Método de Calibração:
-                                </span>{" "}
-                                procedimento{" "}
-                                {resolveCalibrationProcedure({
-                                  instrumentType: certificateInstrumentType,
-                                  instrument: inst,
-                                  client,
-                                  explicitProcedure:
-                                    report?.calibrationProcedure ||
-                                    (inst as any)?.calibrationProcedure,
-                                })}
-                                , com referência técnica{" "}
-                                {certificateInstrumentType === "psv" &&
+                            {(() => {
+                              const resolvedCertProcedure = resolveCalibrationProcedure({
+                                instrumentType: certificateInstrumentType,
+                                instrument: inst,
+                                client,
+                                explicitProcedure:
+                                  report?.calibrationProcedure ||
+                                  (inst as any)?.calibrationProcedure,
+                              });
+                              const resolvedCertNorm =
+                                certificateInstrumentType === "psv" &&
                                 report?.acceptanceCriterion
                                   ? report.acceptanceCriterion
-                                  : report?.metrologicalNorm ||
-                                    certificateNorm.code}
-                              </p>
-                              <p>
-                                <span className="font-bold">
-                                  Descrição do Método:
-                                </span>{" "}
-                                {certificateNorm.methodology} O instrumento foi comparado com o(s) padrão(ões) rastreável(is) listado(s) no item 7 e os resultados efetivamente ensaiados estão registrados no item 8.
-                              </p>
-                            </div>
+                                  : certificateInstrumentType === "transmissor"
+                                    ? resolveTransmitterNormativeReferences({
+                                        pvUnit: inst.unit,
+                                        category: inst.category,
+                                        explicitNorm:
+                                          report?.metrologicalNorm ||
+                                          (inst as any)?.metrologicalNorm,
+                                      }).defaultNorm
+                                    : report?.metrologicalNorm ||
+                                      (inst as any)?.metrologicalNorm ||
+                                      certificateNorm.code;
+                              const resolvedMethodDesc =
+                                buildDefaultCalibrationMethodDescription({
+                                  instrumentType: certificateInstrumentType,
+                                  report,
+                                  instrument: inst,
+                                  procedure: resolvedCertProcedure,
+                                  normativeRef: resolvedCertNorm,
+                                  fallbackMethodology: certificateNorm.methodology,
+                                });
+                              const procRev =
+                                report?.calibrationProcedureRevision ||
+                                (inst as any)?.calibrationProcedureRevision;
+                              return (
+                                <div className="pl-4">
+                                  <p>
+                                    <span className="font-bold">
+                                      Método de Calibração:
+                                    </span>{" "}
+                                    procedimento {resolvedCertProcedure}
+                                    {procRev ? ` (${procRev})` : ""}, com
+                                    referência técnica {resolvedCertNorm}
+                                  </p>
+                                  <p>
+                                    <span className="font-bold">
+                                      Descrição do Método:
+                                    </span>{" "}
+                                    {resolvedMethodDesc}
+                                  </p>
+                                </div>
+                              );
+                            })()}
                           </div>
 
                           <div>
@@ -5022,7 +5080,8 @@
                               6. Comentários:
                             </p>
                             <p className="pl-4 text-justify">
-                              {(inst as any).calibrationObs ||
+                              {report?.observations ||
+                                (inst as any).calibrationObs ||
                                 "A reprodução deste documento somente poderá ser feita integralmente. Os resultados apresentados referem-se exclusivamente ao equipamento em questão."}
                             </p>
                           </div>
@@ -5036,37 +5095,21 @@
                               report.referenceStandards.length > 0 ? (
                                 report.referenceStandards.map(
                                   (std: ReferenceStandard, idx: number) => {
-                                    const isMulti =
-                                      isBpc07036Standard(std) ||
-                                      Boolean(
-                                        std.pressureCertificateNumber &&
-                                          std.electricalCertificateNumber,
-                                      );
-                                    const certDisplay =
-                                      isMulti && certificateInstrumentType === "transmissor"
-                                        ? `${std.pressureCertificateNumber || BPC_070_36_PRESSURE_CERT}${
-                                            report?.selectedPressureProfileId
-                                              ? ` (Canal ${report.selectedPressureProfileId})`
-                                              : ""
-                                          } e ${std.electricalCertificateNumber || BPC_070_36_ELECTRICAL_CERT}${
-                                            report?.selectedElectricalProfileId
-                                              ? ` (Perfil ${report.selectedElectricalProfileId})`
-                                              : ""
-                                          }`
-                                        : std.certificateNumber;
+                                    const fmtStd = formatStandardForCertificateSection7(
+                                      std,
+                                      {
+                                        instrumentType: certificateInstrumentType,
+                                        report,
+                                        instrument: inst,
+                                      },
+                                    );
                                     return (
                                       <p key={std.id || idx}>
                                         <span className="font-bold">
                                           Padrão {String.fromCharCode(65 + idx)}:
                                         </span>{" "}
-                                        {std.identification
-                                          ? `[${std.identification}] `
-                                          : ""}
-                                        Certificado Nº {certDisplay} - Tipo:{" "}
-                                        {std.instrumentType} - Faixa:{" "}
-                                        {std.range || "—"} - Validade:{" "}
-                                        {formatDateBR(std.expirationDate)} - Lab
-                                        RBC: {std.rbcLab}
+                                        {fmtStd.identificationTitle} — Cert.: {fmtStd.certificateLabel} — {fmtStd.labAndValidityLabel}
+                                        {fmtStd.usedChannelsSummary ? ` (${fmtStd.usedChannelsSummary})` : ""}
                                       </p>
                                     );
                                   },
@@ -5076,22 +5119,26 @@
                                 referenceStandards
                                   .slice(0, 3)
                                   .map(
-                                    (std: ReferenceStandard, idx: number) => (
-                                      <p key={std.id || idx}>
-                                        <span className="font-bold">
-                                          Padrão {String.fromCharCode(65 + idx)}
-                                          :
-                                        </span>{" "}
-                                        {std.identification
-                                          ? `[${std.identification}] `
-                                          : ""}
-                                        Certificado Nº {std.certificateNumber} -
-                                        Tipo: {std.instrumentType} - Faixa:{" "}
-                                        {std.range || "—"} - Validade:{" "}
-                                        {formatDateBR(std.expirationDate)} - Lab
-                                        RBC: {std.rbcLab}
-                                      </p>
-                                    ),
+                                    (std: ReferenceStandard, idx: number) => {
+                                      const fmtStd = formatStandardForCertificateSection7(
+                                        std,
+                                        {
+                                          instrumentType: certificateInstrumentType,
+                                          report,
+                                          instrument: inst,
+                                        },
+                                      );
+                                      return (
+                                        <p key={std.id || idx}>
+                                          <span className="font-bold">
+                                            Padrão {String.fromCharCode(65 + idx)}
+                                            :
+                                          </span>{" "}
+                                          {fmtStd.identificationTitle} — Cert.: {fmtStd.certificateLabel} — {fmtStd.labAndValidityLabel}
+                                          {fmtStd.usedChannelsSummary ? ` (${fmtStd.usedChannelsSummary})` : ""}
+                                        </p>
+                                      );
+                                    },
                                   )
                               ) : (
                                 <p className="text-slate-500 italic">
@@ -5205,6 +5252,7 @@
                                 (() => {
                                   const sigCfg = getTransmitterSignalConfig(report?.outputSignal || inst.outputSignal);
                                   const rawTxPoints = Array.isArray(report?.transmitterPoints) ? report.transmitterPoints : [];
+                                  const hasPersistedTx = hasPersistedTransmitterCurveEvaluation(report);
                                   const minPvCert =
                                     report?.calibrationRangeMin !== undefined && !isNaN(Number(report.calibrationRangeMin))
                                       ? Number(report.calibrationRangeMin)
@@ -5213,64 +5261,80 @@
                                     report?.calibrationRangeMax !== undefined && !isNaN(Number(report.calibrationRangeMax))
                                       ? Number(report.calibrationRangeMax)
                                       : Number(inst.rangeMax) || 0;
-                                  const certTxEval = evaluateTransmitterCalibrationCurve({
-                                    points: rawTxPoints,
-                                    pvMin: minPvCert,
-                                    pvMax: maxPvCert,
-                                    pvUnit: inst.unit,
-                                    outputSignal: report?.outputSignal || inst.outputSignal,
-                                    mpePercent: Number(report?.mpe ?? inst.mpe ?? 0.5),
-                                    subdivision: report?.subdivision ?? inst.subdivision,
-                                    configuredCycleCount: report?.transmitterCycleCount,
-                                    enforceConfiguredCycles: false,
-                                    standards:
-                                      report?.referenceStandards && report.referenceStandards.length > 0
-                                        ? report.referenceStandards
-                                        : referenceStandards,
-                                    selectedPressureProfileId: report?.selectedPressureProfileId,
-                                    selectedElectricalProfileId: report?.selectedElectricalProfileId,
-                                  });
-                                  const txPoints = certTxEval.points;
+                                  const certTxEval = hasPersistedTx
+                                    ? null
+                                    : evaluateTransmitterCalibrationCurve({
+                                        points: rawTxPoints,
+                                        pvMin: minPvCert,
+                                        pvMax: maxPvCert,
+                                        pvUnit: inst.unit,
+                                        outputSignal: report?.outputSignal || inst.outputSignal,
+                                        mpePercent: Number(report?.mpe ?? inst.mpe ?? 0.5),
+                                        subdivision: report?.subdivision ?? inst.subdivision,
+                                        configuredCycleCount: report?.transmitterCycleCount,
+                                        enforceConfiguredCycles: false,
+                                        standards:
+                                          report?.referenceStandards && report.referenceStandards.length > 0
+                                            ? report.referenceStandards
+                                            : referenceStandards,
+                                        selectedPressureProfileId: report?.selectedPressureProfileId,
+                                        selectedElectricalProfileId: report?.selectedElectricalProfileId,
+                                      });
+                                  const txPoints = hasPersistedTx ? rawTxPoints : (certTxEval?.points || rawTxPoints);
                                   const executedCycles =
-                                    report?.transmitterCycleCount ?? certTxEval.executedCycleCount;
+                                    report?.transmitterCycleCount ??
+                                    certTxEval?.executedCycleCount ??
+                                    (rawTxPoints.some((p: any) => p.measuredMaAsc2 !== undefined && p.measuredMaAsc2 !== "") ? 2 : 1);
                                   const maxHystVal =
                                     report?.maxHysteresis !== undefined
                                       ? Number(report.maxHysteresis)
-                                      : certTxEval.maxHysteresis;
+                                      : certTxEval?.maxHysteresis ?? 0;
                                   const maxHystPctVal =
                                     report?.maxHysteresisPercent !== undefined
                                       ? Number(report.maxHysteresisPercent)
-                                      : certTxEval.maxHysteresisPercent;
+                                      : certTxEval?.maxHysteresisPercent ?? 0;
                                   const maxRepVal =
                                     report?.maxRepeatability !== undefined
                                       ? Number(report.maxRepeatability)
-                                      : certTxEval.maxRepeatability;
+                                      : certTxEval?.maxRepeatability ?? 0;
                                   const maxRepPctVal =
                                     report?.maxRepeatabilityPercent !== undefined
                                       ? Number(report.maxRepeatabilityPercent)
-                                      : certTxEval.maxRepeatabilityPercent;
+                                      : certTxEval?.maxRepeatabilityPercent ?? 0;
                                   const domUVal =
                                     report?.maxExpandedUncertainty !== undefined &&
                                     Number(report.maxExpandedUncertainty) > 0
                                       ? Number(report.maxExpandedUncertainty)
-                                      : certTxEval.maxExpandedUncertainty;
+                                      : certTxEval?.maxExpandedUncertainty ?? 0;
                                   const domKVal =
                                     report?.coverageFactorK !== undefined &&
                                     Number(report.coverageFactorK) > 0
                                       ? Number(report.coverageFactorK)
-                                      : certTxEval.dominantCoverageFactorK;
+                                      : certTxEval?.dominantCoverageFactorK ?? 2.0;
                                   const covProbVal =
                                     report?.coverageProbabilityPercent ??
-                                    certTxEval.coverageProbabilityPercent ??
+                                    certTxEval?.coverageProbabilityPercent ??
                                     95.45;
+                                  const mpeVal = Number(report?.mpe ?? inst.mpe ?? 0.5);
+                                  const mpeAbsMa = ((mpeVal / 100) * sigCfg.span).toFixed(3).replace(".", ",");
+                                  const mfrClass =
+                                    report?.manufacturerAccuracyClass ||
+                                    (inst as any)?.manufacturerAccuracyClass;
 
                                   return (
                                     <div className="space-y-2.5 text-[10px]">
                                       <div className="grid grid-cols-2 gap-x-6 gap-y-1 border border-slate-300 p-2">
                                         <p><span className="font-bold">Sinal de Saída:</span> {report?.outputSignal || inst.outputSignal || "4 a 20 mA DC (HART)"}</p>
-                                        <p><span className="font-bold">Span Elétrico:</span> {sigCfg.label}</p>
-                                        <p><span className="font-bold">Classe de Exatidão:</span> {report?.accuracyClass || inst.accuracyClass || "Classe 0.5 (Transmissor)"}</p>
-                                        <p><span className="font-bold">Erro Máximo Admissível (EMA):</span> ±{report?.mpe ?? inst.mpe ?? 0.5}% Span</p>
+                                        <p><span className="font-bold">Limites e Span Elétrico:</span> {sigCfg.label}</p>
+                                        <p>
+                                          <span className="font-bold">Critério de aceitação adotado:</span>{" "}
+                                          ±{String(mpeVal).replace(".", ",")}% do span
+                                          {mfrClass ? ` (Classe fabricante: ${mfrClass})` : ""}
+                                        </p>
+                                        <p>
+                                          <span className="font-bold">Erro Máximo Admissível (EMA):</span>{" "}
+                                          ±{String(mpeVal).replace(".", ",")}% do span (±{mpeAbsMa} {sigCfg.unit})
+                                        </p>
                                       </div>
 
                                       {/* Tabela Principal do Certificado do Transmissor (Seção 7) */}
@@ -5330,10 +5394,17 @@
                                               Number.isFinite(Number(tp.expandedUncertainty))
                                                 ? Number(tp.expandedUncertainty)
                                                 : domUVal;
+                                            const rawPointK = tp.coverageFactor ?? tp.coverageFactorK;
+                                            const pointK =
+                                              rawPointK !== undefined &&
+                                              Number.isFinite(Number(rawPointK)) &&
+                                              Number(rawPointK) > 0
+                                                ? Number(rawPointK)
+                                                : domKVal;
                                             const pass =
                                               tp.pass !== undefined
                                                 ? tp.pass
-                                                : Math.abs(errPct) <= Number(report?.mpe ?? inst.mpe ?? 0.5);
+                                                : Math.abs(errPct) <= mpeVal;
 
                                             return (
                                               <tr key={idx}>
@@ -5345,7 +5416,9 @@
                                                 <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? meanGeneral.toFixed(3) : "-"}</td>
                                                 <td className="p-1 border border-slate-300">{hasA || hasD ? `${err > 0 ? "+" : ""}${err.toFixed(3)}` : "-"}</td>
                                                 <td className="p-1 border border-slate-300 font-bold">{hasA || hasD ? `${errPct > 0 ? "+" : ""}${errPct.toFixed(2)}%` : "-"}</td>
-                                                <td className="p-1 border border-slate-300 font-mono">±{Number(pointU || 0).toFixed(3)}</td>
+                                                <td className="p-1 border border-slate-300 font-mono">
+                                                  ±{Number(pointU || 0).toFixed(3)} (k={Number(pointK || 2).toFixed(2).replace(".", ",")})
+                                                </td>
                                                 <td className="p-1 border border-slate-300 font-bold">{pass === false ? "NÃO CONFORME" : "CONFORME"}</td>
                                               </tr>
                                             );
@@ -6240,146 +6313,3 @@
                 </form>
               </div>
             )}
-
-            {/* SUB-TAB 2: LOGOS DO SITE E SISTEMA */}
-            {configSubTab === "logos" && (
-              <div className="space-y-6">
-                {/* CARD 1: LOGO DO CABEÇALHO DO SITE E SISTEMA */}
-                <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-                    <div className="flex items-center space-x-3">
-                      <div className="p-2.5 bg-blue-50 text-royal-blue rounded-xl border border-blue-100">
-                        <Image className="h-6 w-6" />
-                      </div>
-                      <div>
-                        <h3 className="font-display font-extrabold text-slate-900 text-base">
-                          Logomarca do Cabeçalho do Site & Sistema
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          Logomarca exibida na barra de navegação do site
-                          institucional e topo do portal.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {headerLogoSuccessMsg && (
-                    <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3.5 rounded-xl text-xs font-bold flex items-center space-x-2">
-                      <CheckCircle className="h-4 w-4 text-emerald-600 flex-shrink-0" />
-                      <span>{headerLogoSuccessMsg}</span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                    <div className="md:col-span-5 bg-slate-50 p-5 rounded-xl border border-slate-200 text-center space-y-3">
-                      <span className="text-[10px] font-bold text-slate-400 font-mono uppercase tracking-widest block">
-                        Pré-visualização no Cabeçalho (Site/Sistema)
-                      </span>
-                      <div className="bg-white p-4 rounded-lg border border-slate-200 shadow-inner flex items-center justify-center min-h-[100px]">
-                        {siteHeaderLogoPreview ? (
-                          <img
-                            src={siteHeaderLogoPreview}
-                            alt="Logomarca do Cabeçalho"
-                            className="max-h-16 max-w-full object-contain"
-                          />
-                        ) : (
-                          <div className="flex flex-col items-center space-y-1">
-                            <ComaninsLogo size={180} />
-                            <span className="text-[9px] text-slate-400 font-mono">
-                              (Logo Padrão COMANINS)
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="md:col-span-7 space-y-4 text-xs">
-                      <div>
-                        <label className="block font-bold text-slate-800 mb-1">
-                          URL da Imagem da Logo do Cabeçalho
-                        </label>
-                        <input
-                          type="text"
-                          value={siteHeaderLogoPreview.startsWith('data:') ? '' : siteHeaderLogoPreview}
-                          onChange={(e) =>
-                            setSiteHeaderLogoPreview(e.target.value)
-                          }
-                          className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono text-xs focus:ring-1 focus:ring-royal-blue focus:outline-none"
-                          placeholder={siteHeaderLogoPreview.startsWith('data:') ? 'Imagem local carregada...' : 'https://sua-imagem.com/logo.png'}
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block font-bold text-slate-800 mb-1.5">
-                          Ou Enviar Arquivo de Imagem
-                        </label>
-                        <label className="cursor-pointer bg-slate-50 hover:bg-slate-100 border border-slate-300 border-dashed rounded-xl p-3 text-center transition-colors flex items-center justify-center space-x-2 text-slate-600 font-medium">
-                          <Upload className="h-4 w-4 text-royal-blue" />
-                          <span>
-                            Clique para carregar arquivo (PNG, JPG, SVG, HEIC)
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*,.heic,.heif"
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                try {
-                                  const compressedDataUrl =
-                                    await compressImageToWebResolution(
-                                      file,
-                                      800,
-                                      800,
-                                      0.75,
-                                      file.type === 'image/png' // preserve transparency
-                                    );
-                                  setSiteHeaderLogoPreview(compressedDataUrl);
-                                } catch (err) {
-                                  console.error(
-                                    "Error compressing header logo:",
-                                    err,
-                                  );
-                                }
-                              }
-                            }}
-                            className="hidden"
-                          />
-                        </label>
-                      </div>
-
-                      <div className="flex items-center space-x-3 pt-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const uploadedUrl = siteHeaderLogoPreview;
-                              const savedHeaderUrl = await saveHeaderLogoConfig(uploadedUrl);
-                              const savedCustomUrl = await saveCustomLogoConfig(savedHeaderUrl);
-                              const finalLogoUrl = savedCustomUrl || savedHeaderUrl;
-                              setSiteHeaderLogo(finalLogoUrl);
-                              setSiteHeaderLogoPreview(finalLogoUrl);
-                              setLogoPreview(finalLogoUrl);
-                              if (onSaveCustomLogo)
-                                await onSaveCustomLogo(finalLogoUrl);
-                              setHeaderLogoSuccessMsg(
-                                "✓ Logo do cabeçalho salva e aplicada em todo o sistema!",
-                              );
-                              setTimeout(() => setHeaderLogoSuccessMsg(""), 4000);
-                            } catch (err) {
-                              alert("Erro ao salvar a logo. Tente novamente.");
-                            }
-                          }}
-                          className="bg-royal-blue hover:bg-royal-blue-hover text-white font-bold py-2.5 px-4 rounded-xl transition-colors flex items-center justify-center space-x-2 text-xs shadow-sm cursor-pointer"
-                        >
-                          <Save className="h-4 w-4" />
-                          <span>Salvar Logo do Cabeçalho</span>
-                        </button>
-
-                        {siteHeaderLogoPreview && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setSiteHeaderLogo("");
-                              setSiteHeaderLogoPreview("");
-                              setLogoPreview("");
-                              localStorage.removeItem("comanins_header_logo");

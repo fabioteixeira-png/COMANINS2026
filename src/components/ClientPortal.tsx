@@ -48,6 +48,15 @@ import {
   isBpc07036Standard,
   BPC_070_36_PRESSURE_CERT,
   BPC_070_36_ELECTRICAL_CERT,
+  isFieldCalibrationModality,
+  resolveInstrumentTechnology,
+  formatCertificateToleranceMpe,
+  resolveTransmitterNormativeReferences,
+  buildDefaultCalibrationMethodDescription,
+  formatCertificateCalibrationDateDisplay,
+  formatCertificateIssuedDateDisplay,
+  hasPersistedTransmitterCurveEvaluation,
+  formatStandardForCertificateSection7,
 } from '../types';
 import { detectInstrumentType, METROLOGICAL_NORMS_INFO } from './InternalPortal';
 
@@ -1270,7 +1279,17 @@ export default function ClientPortal({
                       <h1 className="font-bold text-sm text-slate-900 leading-tight">
                         Laboratório de Calibração Rastreada de acordo com a ABNT NBR ISO/ IEC 17025
                       </h1>
-                      <h2 className="font-bold text-lg text-slate-900 mt-1 uppercase">CERTIFICADO DE CALIBRAÇÃO Nº {certNumber}</h2>
+                      <h2 className="font-bold text-lg text-slate-900 mt-1 uppercase">
+                        CERTIFICADO DE CALIBRAÇÃO Nº {certNumber}
+                        {selectedReport?.certificateRevision && Number(selectedReport.certificateRevision) > 0
+                          ? ` — Revisão ${String(selectedReport.certificateRevision).padStart(2, '0')}`
+                          : ''}
+                      </h2>
+                      {selectedReport?.certificateRevision && Number(selectedReport.certificateRevision) > 0 && (
+                        <p className="text-[9px] font-bold text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-0.5 inline-block mt-0.5">
+                          Este documento substitui a versão anterior do certificado {certNumber}
+                        </p>
+                      )}
                       <p className="text-[10px] font-bold mt-1 font-mono text-slate-800">
                         Chave de Autenticidade (QRCode): <span className="bg-slate-100 px-1.5 py-0.5 rounded border border-slate-300 font-extrabold text-blue-900 tracking-wider select-all">{certAuthKey}</span>
                       </p>
@@ -1317,6 +1336,7 @@ export default function ClientPortal({
                         <p><span className="font-bold">Marca:</span> {inst?.brand || 'Não Consta'}</p>
                         <p><span className="font-bold">Modelo:</span> {inst?.model || 'Não Consta'}</p>
                         <p><span className="font-bold">Nº Série:</span> {inst?.serialNumber || 'NAO CONSTA'}</p>
+                        <p><span className="font-bold">Tipo:</span> {resolveInstrumentTechnology(selectedReport, inst)}</p>
                         <p><span className="font-bold">Faixa Nominal:</span> {isClientManovacuometro ? certRangeMin : inst?.rangeMin} {isClientManovacuometro ? certUnitNegative : ''} a {isClientManovacuometro ? certRangeMax : inst?.rangeMax} {inst?.unit}</p>
                         {!isClientManovacuometro &&
                           ((selectedReport?.calibrationRangeMin !== undefined && selectedReport?.calibrationRangeMax !== undefined && (selectedReport.calibrationRangeMin !== inst?.rangeMin || selectedReport.calibrationRangeMax !== inst?.rangeMax)) ||
@@ -1325,7 +1345,14 @@ export default function ClientPortal({
                             <span className="font-bold text-amber-900">Faixa Calibrada:</span> {selectedReport?.calibrationRangeMin ?? (inst as any)?.calibrationRangeMin} a {selectedReport?.calibrationRangeMax ?? (inst as any)?.calibrationRangeMax} {inst?.unit}
                           </p>
                         )}
-                        <p><span className="font-bold">Tolerância (MPE):</span> ±{selectedReport?.mpe ?? inst?.mpe ?? '—'} {inst?.unit}</p>
+                        <p>
+                          <span className="font-bold">Tolerância (MPE):</span>{' '}
+                          {formatCertificateToleranceMpe({
+                            report: selectedReport,
+                            instrument: inst,
+                            instrumentType: clientInstrumentType,
+                          })}
+                        </p>
                         {hasSubdivision && (
                           <p>
                             <span className="font-bold">Subdivisão:</span>{' '}
@@ -1340,25 +1367,41 @@ export default function ClientPortal({
                       <div className="pl-4 grid grid-cols-3 gap-1">
                         <p><span className="font-bold">Data de recebimento:</span> {(() => {
                           const raw = inst?.dataEntrada || (inst as any)?.dateOfIntake || (inst as any)?.dataDaEntrada;
-                          if (!raw) return 'Não informada';
+                          if (!raw) {
+                            return isFieldCalibrationModality(calibrationLocation)
+                              ? 'Não aplicável (Calibração em campo)'
+                              : 'Não informada';
+                          }
                           if (raw.includes('-')) {
                             const p = raw.split('-');
                             if (p.length === 3 && p[0].length === 4) return `${p[2]}/${p[1]}/${p[0]}`;
                           }
                           return raw;
                         })()}</p>
-                        <p><span className="font-bold">Data de calibração:</span> {(() => {
-                          const raw = selectedReport?.date || (inst as any)?.calibrationDate || inst?.lastCalibrationDate;
-                          if (!raw) return new Date().toLocaleDateString('pt-BR');
-                          if (raw.includes('-')) {
-                            const p = raw.split('-');
-                            if (p.length === 3 && p[0].length === 4) return `${p[2]}/${p[1]}/${p[0]}`;
-                          }
-                          return raw;
-                        })()}</p>
-                        <p><span className="font-bold">Data de emissão:</span> {new Date().toLocaleDateString('pt-BR')}</p>
+                        <p><span className="font-bold">Data de calibração:</span> {formatCertificateCalibrationDateDisplay({ report: selectedReport, instrument: inst })}</p>
+                        <p><span className="font-bold">Data de emissão:</span> {formatCertificateIssuedDateDisplay({ report: selectedReport, instrument: inst }).dateText}</p>
                       </div>
                       <p className="pl-4 mt-1"><span className="font-bold">Local de calibração:</span> {calibrationLocation}</p>
+                      {selectedReport?.certificateRevision && Number(selectedReport.certificateRevision) > 0 && (
+                        <div className="pl-4 mt-1 text-[10px] text-slate-700 bg-slate-50 border border-slate-200 rounded p-1.5 space-y-0.5">
+                          <p>
+                            <span className="font-bold">Revisão do Certificado:</span>{' '}
+                            Revisão {String(selectedReport.certificateRevision).padStart(2, '0')}
+                            {selectedReport.certificateRevisedAt
+                              ? ` (${formatDateBR(String(selectedReport.certificateRevisedAt).split('T')[0])})`
+                              : ''}
+                            {selectedReport.certificateRevisedBy
+                              ? ` — Emitida por: ${selectedReport.certificateRevisedBy}`
+                              : ''}
+                          </p>
+                          {selectedReport.certificateRevisionReason && (
+                            <p>
+                              <span className="font-bold">Motivo da revisão:</span>{' '}
+                              {selectedReport.certificateRevisionReason}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {(() => {
@@ -1398,18 +1441,38 @@ export default function ClientPortal({
 
                     <div>
                       <p className="font-bold text-sm uppercase mb-1">5. Resumo do Método de Calibração:</p>
-                      <div className="pl-4">
-                        <p><span className="font-bold">Método de Calibração:</span> procedimento {calibrationProcedure}, com referência técnica {calibrationReference}</p>
-                        <p><span className="font-bold">Descrição do Método:</span>{' '}
-                          {isPsvCertificate
-                            ? 'Ensaio em bancada para determinação da pressão de abertura, repetibilidade, reassentamento/blowdown e estanqueidade da sede, conforme o critério de aceitação registrado para o equipamento.'
-                            : isPcvCertificate
-                              ? 'Verificação do set point por aproximação ascendente e descendente, com cálculo de erro e histerese. Estanqueidade e droop são declarados somente quando efetivamente ensaiados.'
-                              : clientNormInfo?.methodology
-                                ? `${clientNormInfo.methodology} O instrumento foi comparado com o(s) padrão(ões) rastreável(is) listado(s) no item 7 e os resultados efetivamente ensaiados estão registrados no item 8.`
-                                : `A calibração foi realizada conforme procedimento ${calibrationProcedure} comparando-se o instrumento com o padrão listado no item 7. As medições estão registradas nas tabelas de valores encontrados.`}
-                        </p>
-                      </div>
+                      {(() => {
+                        const effectiveClientNorm =
+                          clientInstrumentType === 'transmissor'
+                            ? resolveTransmitterNormativeReferences({
+                                pvUnit: inst?.unit,
+                                category: inst?.category,
+                                explicitNorm: calibrationReference,
+                              }).defaultNorm
+                            : calibrationReference;
+                        const effectiveClientMethodDesc = buildDefaultCalibrationMethodDescription({
+                          instrumentType: clientInstrumentType,
+                          report: selectedReport,
+                          instrument: inst,
+                          procedure: calibrationProcedure,
+                          normativeRef: effectiveClientNorm,
+                          fallbackMethodology: clientNormInfo?.methodology,
+                        });
+                        const procRev =
+                          selectedReport?.calibrationProcedureRevision ||
+                          (inst as any)?.calibrationProcedureRevision;
+                        return (
+                          <div className="pl-4">
+                            <p>
+                              <span className="font-bold">Método de Calibração:</span> procedimento {calibrationProcedure}
+                              {procRev ? ` (${procRev})` : ''}, com referência técnica {effectiveClientNorm}
+                            </p>
+                            <p>
+                              <span className="font-bold">Descrição do Método:</span> {effectiveClientMethodDesc}
+                            </p>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div>
@@ -1424,13 +1487,16 @@ export default function ClientPortal({
                       <div className="pl-4 space-y-0.5 font-mono text-[10px]">
                         {selectedReport?.referenceStandards && selectedReport.referenceStandards.length > 0 ? (
                           selectedReport.referenceStandards.map((std: any, idx: number) => {
-                            const isBpc = isBpc07036Standard(std);
-                            const certText = isBpc && clientInstrumentType === 'transmissor'
-                              ? `Certificados Nº ${std.pressureCertificateNumber || BPC_070_36_PRESSURE_CERT} (Pressão${selectedReport?.selectedPressureProfileId ? `/${selectedReport.selectedPressureProfileId}` : ''}) e Nº ${std.electricalCertificateNumber || BPC_070_36_ELECTRICAL_CERT} (Elétrico${selectedReport?.selectedElectricalProfileId ? `/${selectedReport.selectedElectricalProfileId}` : ''})`
-                              : `Certificado Nº ${std.certificateNumber}`;
+                            const fmtStd = formatStandardForCertificateSection7(std, {
+                              instrumentType: clientInstrumentType,
+                              report: selectedReport,
+                              instrument: inst,
+                            });
                             return (
                               <p key={std.id || idx}>
-                                <span className="font-bold">Padrão {String.fromCharCode(65 + idx)}:</span> {std.identification ? `[${std.identification}] ` : ''}{certText} - Tipo: {std.instrumentType} - Faixa: {std.range || '—'} - Validade: {formatDateBR(std.expirationDate)} - Lab RBC: {std.rbcLab}
+                                <span className="font-bold">Padrão {String.fromCharCode(65 + idx)}:</span>{' '}
+                                {fmtStd.identificationTitle} — Cert.: {fmtStd.certificateLabel} — {fmtStd.labAndValidityLabel}
+                                {fmtStd.usedChannelsSummary ? ` (${fmtStd.usedChannelsSummary})` : ''}
                               </p>
                             );
                           })
@@ -1541,42 +1607,61 @@ export default function ClientPortal({
                           (() => {
                             const sigStr = String(selectedReport?.outputSignal || inst?.outputSignal || '4 a 20 mA DC (HART)');
                             const sigUnit = sigStr.includes('0 a 10') || sigStr.includes('1 a 5') ? 'V' : 'mA';
+                            const sigSpan = sigStr.includes('0 a 10') ? 10 : sigStr.includes('1 a 5') ? 4 : 16;
                             const sigLabel = sigStr.includes('0 a 10')
-                              ? 'Zero = 0,000 V | Span = 10,000 V'
+                              ? 'LRV = 0,000 V | URV = 10,000 V | Span = 10,000 V'
                               : sigStr.includes('1 a 5')
-                                ? 'Zero = 1,000 V | Span = 5,000 V'
-                                : 'Zero = 4,000 mA | Span = 20,000 mA';
+                                ? 'LRV = 1,000 V | URV = 5,000 V | Span = 4,000 V'
+                                : 'LRV = 4,000 mA | URV = 20,000 mA | Span = 16,000 mA';
                             const rawTxPoints = Array.isArray(selectedReport?.transmitterPoints) ? selectedReport.transmitterPoints : [];
-                            const certTxEval = evaluateTransmitterCalibrationCurve({
-                              points: rawTxPoints,
-                              outputSignal: sigStr,
-                              mpePercent: Number(selectedReport?.mpe ?? inst?.mpe ?? 0.5),
-                              configuredCycleCount: selectedReport?.transmitterCycleCount,
-                              enforceConfiguredCycles: false,
-                              pvUnit: String(inst?.unit || 'bar'),
-                              pvMin: Number(inst?.rangeMin ?? 0),
-                              pvMax: Number(inst?.rangeMax ?? 10),
-                              standards: Array.isArray(selectedReport?.referenceStandards) ? selectedReport.referenceStandards : [],
-                              selectedPressureProfileId: selectedReport?.selectedPressureProfileId,
-                              selectedElectricalProfileId: selectedReport?.selectedElectricalProfileId,
-                            });
-                            const txPoints = certTxEval.points;
-                            const executedCycles = selectedReport?.transmitterCycleCount ?? certTxEval.executedCycleCount;
-                            const maxHyst = selectedReport?.maxHysteresis ?? certTxEval.maxHysteresis;
-                            const maxHystPct = selectedReport?.maxHysteresisPercent ?? certTxEval.maxHysteresisPercent;
-                            const maxRep = selectedReport?.maxRepeatability ?? certTxEval.maxRepeatability;
-                            const maxRepPct = selectedReport?.maxRepeatabilityPercent ?? certTxEval.maxRepeatabilityPercent;
-                            const maxK = selectedReport?.coverageFactorK ?? certTxEval.dominantCoverageFactorK;
+                            const hasPersistedTx = hasPersistedTransmitterCurveEvaluation(selectedReport);
+                            const certTxEval = hasPersistedTx
+                              ? null
+                              : evaluateTransmitterCalibrationCurve({
+                                  points: rawTxPoints,
+                                  outputSignal: sigStr,
+                                  mpePercent: Number(selectedReport?.mpe ?? inst?.mpe ?? 0.5),
+                                  configuredCycleCount: selectedReport?.transmitterCycleCount,
+                                  enforceConfiguredCycles: false,
+                                  pvUnit: String(inst?.unit || 'bar'),
+                                  pvMin: Number(inst?.rangeMin ?? 0),
+                                  pvMax: Number(inst?.rangeMax ?? 10),
+                                  standards: Array.isArray(selectedReport?.referenceStandards) ? selectedReport.referenceStandards : [],
+                                  selectedPressureProfileId: selectedReport?.selectedPressureProfileId,
+                                  selectedElectricalProfileId: selectedReport?.selectedElectricalProfileId,
+                                });
+                            const txPoints = hasPersistedTx ? rawTxPoints : (certTxEval?.points || rawTxPoints);
+                            const executedCycles =
+                              selectedReport?.transmitterCycleCount ??
+                              certTxEval?.executedCycleCount ??
+                              (rawTxPoints.some((p: any) => p.measuredMaAsc2 !== undefined && p.measuredMaAsc2 !== '') ? 2 : 1);
+                            const maxHyst = selectedReport?.maxHysteresis ?? certTxEval?.maxHysteresis ?? 0;
+                            const maxHystPct = selectedReport?.maxHysteresisPercent ?? certTxEval?.maxHysteresisPercent ?? 0;
+                            const maxRep = selectedReport?.maxRepeatability ?? certTxEval?.maxRepeatability ?? 0;
+                            const maxRepPct = selectedReport?.maxRepeatabilityPercent ?? certTxEval?.maxRepeatabilityPercent ?? 0;
+                            const maxK = selectedReport?.coverageFactorK ?? certTxEval?.dominantCoverageFactorK ?? 2.0;
                             const confProb = selectedReport?.coverageProbabilityPercent
                               ? `${String(selectedReport.coverageProbabilityPercent).replace('.', ',')}%`
                               : '95,45%';
+                            const mpeVal = Number(selectedReport?.mpe ?? inst?.mpe ?? 0.5);
+                            const mpeAbsMa = ((mpeVal / 100) * sigSpan).toFixed(3).replace('.', ',');
+                            const mfrClass =
+                              selectedReport?.manufacturerAccuracyClass ||
+                              (inst as any)?.manufacturerAccuracyClass;
                             return (
                               <div className="space-y-2.5 text-[10px]">
                                 <div className="grid grid-cols-2 gap-x-6 gap-y-1 border border-slate-300 p-2">
                                   <p><span className="font-bold">Sinal de Saída:</span> {sigStr}</p>
-                                  <p><span className="font-bold">Span Elétrico:</span> {sigLabel}</p>
-                                  <p><span className="font-bold">Classe de Exatidão:</span> {selectedReport?.accuracyClass || inst?.accuracyClass || 'Classe 0.5 (Transmissor)'}</p>
-                                  <p><span className="font-bold">Erro Máximo Admissível (EMA):</span> ±{selectedReport?.mpe ?? inst?.mpe ?? 0.5}% Span</p>
+                                  <p><span className="font-bold">Limites e Span Elétrico:</span> {sigLabel}</p>
+                                  <p>
+                                    <span className="font-bold">Critério de aceitação adotado:</span>{' '}
+                                    ±{String(mpeVal).replace('.', ',')}% do span
+                                    {mfrClass ? ` (Classe fabricante: ${mfrClass})` : ''}
+                                  </p>
+                                  <p>
+                                    <span className="font-bold">Erro Máximo Admissível (EMA):</span>{' '}
+                                    ±{String(mpeVal).replace('.', ',')}% do span (±{mpeAbsMa} {sigUnit})
+                                  </p>
                                 </div>
                                 <table className="w-full text-center border-collapse text-[9.5px]">
                                   <thead>
@@ -1601,7 +1686,14 @@ export default function ClientPortal({
                                       const err = tp.errMa !== undefined ? Number(tp.errMa) : 0;
                                       const errPct = tp.errPercentSpan !== undefined ? Number(tp.errPercentSpan) : 0;
                                       const expU = tp.expandedUncertainty !== undefined ? Number(tp.expandedUncertainty) : 0;
-                                      const pass = tp.pass !== undefined ? tp.pass : Math.abs(errPct) <= Number(selectedReport?.mpe ?? inst?.mpe ?? 0.5);
+                                      const rawPointK = tp.coverageFactor ?? tp.coverageFactorK;
+                                      const pointK =
+                                        rawPointK !== undefined &&
+                                        Number.isFinite(Number(rawPointK)) &&
+                                        Number(rawPointK) > 0
+                                          ? Number(rawPointK)
+                                          : Number(maxK || 2.0);
+                                      const pass = tp.pass !== undefined ? tp.pass : Math.abs(errPct) <= mpeVal;
                                       return (
                                         <tr key={idx}>
                                           <td className="p-1 border border-slate-300 font-bold">{tp.percent}%</td>
@@ -1612,7 +1704,9 @@ export default function ClientPortal({
                                           <td className="p-1 border border-slate-300 font-bold">{hasM ? Number(tp.meanReading).toFixed(3) : '—'}</td>
                                           <td className="p-1 border border-slate-300">{hasM ? `${err > 0 ? '+' : ''}${err.toFixed(3)}` : '—'}</td>
                                           <td className="p-1 border border-slate-300 font-bold">{hasM ? `${errPct > 0 ? '+' : ''}${errPct.toFixed(2)}%` : '—'}</td>
-                                          <td className="p-1 border border-slate-300 font-bold">{hasM && expU > 0 ? `±${expU.toFixed(4)}` : '—'}</td>
+                                          <td className="p-1 border border-slate-300 font-bold">
+                                            {hasM && expU > 0 ? `±${expU.toFixed(3)} (k=${pointK.toFixed(2).replace('.', ',')})` : '—'}
+                                          </td>
                                           <td className="p-1 border border-slate-300 font-bold">{pass === false ? 'NÃO CONFORME' : 'CONFORME'}</td>
                                         </tr>
                                       );
@@ -1621,9 +1715,9 @@ export default function ClientPortal({
                                 </table>
                                 <div className="border border-slate-300 p-2 bg-slate-50/60 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1 text-[9.5px]">
                                   <p><span className="font-bold">Ciclos executados:</span> {executedCycles} {executedCycles === 1 ? 'ciclo' : 'ciclos'}</p>
-                                  <p><span className="font-bold">Histerese máxima:</span> {Number(maxHyst || 0).toFixed(4)} {sigUnit} ({Number(maxHystPct || 0).toFixed(2)}% Span)</p>
-                                  <p><span className="font-bold">Repetibilidade máxima:</span> {executedCycles >= 2 ? `${Number(maxRep || 0).toFixed(4)} ${sigUnit} (${Number(maxRepPct || 0).toFixed(2)}% Span)` : 'N/A (1 ciclo)'}</p>
-                                  <p><span className="font-bold">Fator de abrangência:</span> k = {Number(maxK || 2.00).toFixed(2)} ({confProb})</p>
+                                  <p><span className="font-bold">Histerese máxima:</span> {Number(maxHyst || 0).toFixed(3)} {sigUnit} ({Number(maxHystPct || 0).toFixed(2)}% Span)</p>
+                                  <p><span className="font-bold">Repetibilidade máxima:</span> {executedCycles >= 2 ? `${Number(maxRep || 0).toFixed(3)} ${sigUnit} (${Number(maxRepPct || 0).toFixed(2)}% Span)` : 'N/A (1 ciclo)'}</p>
+                                  <p><span className="font-bold">Fator de abrangência:</span> k = {Number(maxK || 2.00).toFixed(2).replace('.', ',')} ({confProb})</p>
                                 </div>
                               </div>
                             );

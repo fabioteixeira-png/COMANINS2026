@@ -4119,6 +4119,14 @@ const ADMIN_INSTRUMENT_CORRECTION_FIELDS = new Set([
   'photoRegistrationPath',
   'photoCalibrated',
   'photoCalibratedPath',
+  'instrumentTechnology',
+  'calibrationDate',
+  'calibrationDateEvidence',
+  'calibrationProcedure',
+  'calibrationProcedureRevision',
+  'metrologicalNorm',
+  'calibrationMethodDescription',
+  'manufacturerAccuracyClass',
 ]);
 
 const ADMIN_INSTRUMENT_CORRECTION_LABELS: Record<string, string> = {
@@ -4143,7 +4151,89 @@ const ADMIN_INSTRUMENT_CORRECTION_LABELS: Record<string, string> = {
   photoRegistrationPath: 'Arquivo da foto de cadastro',
   photoCalibrated: 'Foto após laboratório',
   photoCalibratedPath: 'Arquivo da foto após laboratório',
+  instrumentTechnology: 'Tipo / Tecnologia do Instrumento',
+  calibrationDate: 'Data Efetiva de Calibração',
+  calibrationDateEvidence: 'Evidência da Data de Calibração',
+  calibrationProcedure: 'Procedimento de Calibração',
+  calibrationProcedureRevision: 'Revisão do Procedimento',
+  metrologicalNorm: 'Referência Normativa',
+  calibrationMethodDescription: 'Descrição do Método de Calibração',
+  manufacturerAccuracyClass: 'Classe de Exatidão do Fabricante',
 };
+
+const VALID_INSTRUMENT_TECHNOLOGIES = new Set([
+  'Analógico',
+  'Digital',
+  'Digital inteligente (Smart)',
+  'Mecânico',
+  'Eletromecânico',
+  'Pneumático',
+  'Eletrônico',
+  'Não informado',
+]);
+
+function parseAndValidateCalendarDateYYYYMMDD(raw: string): {
+  valid: boolean;
+  isoDate: string;
+  year: number;
+  month: number;
+  day: number;
+} {
+  const trimmed = String(raw || '').trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!match) {
+    return { valid: false, isoDate: '', year: 0, month: 0, day: 0 };
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1990 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return { valid: false, isoDate: '', year, month, day };
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return { valid: false, isoDate: '', year, month, day };
+  }
+  return { valid: true, isoDate: trimmed, year, month, day };
+}
+
+function computeNextCalibrationDateFromPeriodicity(
+  baseIsoDate: string,
+  instrumentData: any,
+  previousCalibrationDate?: string,
+): string {
+  const parsedBase = parseAndValidateCalendarDateYYYYMMDD(baseIsoDate);
+  if (!parsedBase.valid) return String(instrumentData?.nextCalibrationDate || '');
+
+  let periodicityMonths = Number(instrumentData?.calibrationPeriodicityMonths);
+  if (!Number.isFinite(periodicityMonths) || periodicityMonths <= 0) {
+    const prevCal = parseAndValidateCalendarDateYYYYMMDD(
+      String(previousCalibrationDate || instrumentData?.lastCalibrationDate || '').slice(0, 10),
+    );
+    const prevNext = parseAndValidateCalendarDateYYYYMMDD(
+      String(instrumentData?.nextCalibrationDate || '').slice(0, 10),
+    );
+    if (prevCal.valid && prevNext.valid) {
+      const diffMonths =
+        (prevNext.year - prevCal.year) * 12 + (prevNext.month - prevCal.month);
+      if (diffMonths >= 1 && diffMonths <= 120) {
+        periodicityMonths = diffMonths;
+      }
+    }
+  }
+  if (!Number.isFinite(periodicityMonths) || periodicityMonths <= 0) {
+    periodicityMonths = 12;
+  }
+
+  const targetUtc = new Date(
+    Date.UTC(parsedBase.year, parsedBase.month - 1 + periodicityMonths, parsedBase.day),
+  );
+  return targetUtc.toISOString().slice(0, 10);
+}
 
 const isFinalizedCalibrationInstrument = (instrument: any): boolean => {
   const status = String(instrument?.status || '').trim();
@@ -4167,6 +4257,7 @@ app.post(
     if (!firestoreDb || !adminAuth) return res.status(503).json({ error: 'AUTH_SERVICE_UNAVAILABLE' });
 
     const instrumentId = asLimitedString(req.params.instrumentId, 180);
+    const requestedReportId = asLimitedString(req.body?.reportId, 180);
     const username = String(req.body?.username || '').trim();
     const password = String(req.body?.password || '');
     const reason = asLimitedString(req.body?.reason, 500);
@@ -4174,7 +4265,7 @@ app.post(
 
     if (!instrumentId) return res.status(400).json({ error: 'INVALID_INSTRUMENT_ID' });
     if (!reason || reason.length < 5) {
-      return res.status(400).json({ error: 'CORRECTION_REASON_REQUIRED', message: 'Informe o motivo da correção administrativa.' });
+      return res.status(400).json({ error: 'CORRECTION_REASON_REQUIRED', message: 'Informe o motivo da correção administrativa (mínimo de 5 caracteres).' });
     }
     if (!rawChanges || typeof rawChanges !== 'object' || Array.isArray(rawChanges)) {
       return res.status(400).json({ error: 'INVALID_CHANGES' });
@@ -4190,7 +4281,7 @@ app.post(
       if (rejectedFields.length > 0) {
         return res.status(400).json({
           error: 'PROTECTED_CALIBRATION_FIELD',
-          message: 'A correção administrativa não pode alterar campos metrológicos ou condições da calibração.',
+          message: 'A correção administrativa não pode alterar leituras, ciclos, padrões ou resultados metrológicos.',
           fields: rejectedFields,
         });
       }
@@ -4243,10 +4334,48 @@ app.post(
           }
           continue;
         }
+        if (key === 'instrumentTechnology') {
+          const techVal = value == null ? '' : String(value).trim();
+          if (!techVal) continue;
+          if (!VALID_INSTRUMENT_TECHNOLOGIES.has(techVal)) {
+            return res.status(400).json({
+              error: 'INVALID_INSTRUMENT_TECHNOLOGY',
+              message: `Tipo / Tecnologia do instrumento inválido (${techVal}).`,
+            });
+          }
+          normalizedChanges.instrumentTechnology = techVal;
+          continue;
+        }
+        if (key === 'calibrationDate') {
+          const dateVal = value == null ? '' : String(value).trim();
+          if (!dateVal) continue;
+          const parsedCalDate = parseAndValidateCalendarDateYYYYMMDD(dateVal);
+          if (!parsedCalDate.valid) {
+            return res.status(400).json({
+              error: 'INVALID_CALIBRATION_DATE',
+              message: 'Data de calibração inválida. Utilize uma data real no formato AAAA-MM-DD.',
+            });
+          }
+          const todayIso = new Date().toISOString().slice(0, 10);
+          if (parsedCalDate.isoDate > todayIso) {
+            return res.status(400).json({
+              error: 'CALIBRATION_DATE_IN_FUTURE',
+              message: 'A data efetiva de calibração não pode ser uma data futura.',
+            });
+          }
+          normalizedChanges.calibrationDate = parsedCalDate.isoDate;
+          continue;
+        }
         let nextValue = value == null ? '' : String(value);
         if (key === 'tag' || key === 'model' || key === 'serialNumber') nextValue = nextValue.trim().toUpperCase();
         else nextValue = nextValue.trim();
-        normalizedChanges[key] = nextValue.slice(0, key.toLowerCase().includes('photo') ? 3000 : 1000);
+        const maxLen =
+          key.toLowerCase().includes('photo')
+            ? 3000
+            : key === 'calibrationMethodDescription'
+              ? 2000
+              : 1000;
+        normalizedChanges[key] = nextValue.slice(0, maxLen);
       }
 
       const instrumentRef = firestoreDb.collection('instruments').doc(instrumentId);
@@ -4260,6 +4389,8 @@ app.post(
       const actorUid = asLimitedString(req.user?.uid, 160);
       const actorRole = asLimitedString((confirmedProfile as any)?.permissionLevel || (confirmedProfile as any)?.role, 100) || 'Administrador';
       let updatedInstrument: any = null;
+      let updatedReport: any = null;
+      let createdRevisionNumber: number | null = null;
 
       await firestoreDb.runTransaction(async (transaction) => {
         const [snapshot, reportsSnapshot] = await Promise.all([
@@ -4278,13 +4409,165 @@ app.post(
           throw error;
         }
 
-        const effectiveChanges: Record<string, any> = {};
+        const activeReports = reportsSnapshot.docs
+          .filter((docSnapshot) => docSnapshot.data()?.isDeleted !== true)
+          .sort((a, b) => {
+            const da = String(a.data()?.updatedAt || a.data()?.date || '');
+            const db = String(b.data()?.updatedAt || b.data()?.date || '');
+            return db.localeCompare(da);
+          });
+
+        const latestActiveReportDoc = activeReports[0] || null;
+        let targetReportDoc = latestActiveReportDoc;
+
+        if (requestedReportId) {
+          const matchedDoc = activeReports.find((d) => d.id === requestedReportId) || null;
+          if (!matchedDoc) {
+            const error: any = new Error('REPORT_INSTRUMENT_MISMATCH');
+            error.code = 'REPORT_INSTRUMENT_MISMATCH';
+            throw error;
+          }
+          const matchedData = matchedDoc.data() || {};
+          if (
+            matchedData.instrumentId !== instrumentId ||
+            (matchedData.clientId && before.clientId && matchedData.clientId !== before.clientId)
+          ) {
+            const error: any = new Error('REPORT_INSTRUMENT_MISMATCH');
+            error.code = 'REPORT_INSTRUMENT_MISMATCH';
+            throw error;
+          }
+          targetReportDoc = matchedDoc;
+        }
+
+        const beforeReport: any = targetReportDoc ? targetReportDoc.data() || {} : null;
+        const isEditingLatestActiveReport = Boolean(
+          targetReportDoc && latestActiveReportDoc && targetReportDoc.id === latestActiveReportDoc.id,
+        );
+
+        // Validações específicas quando calibrationDate está sendo alterada
+        if (Object.prototype.hasOwnProperty.call(normalizedChanges, 'calibrationDate')) {
+          if (!targetReportDoc) {
+            const error: any = new Error('CALIBRATION_REPORT_NOT_FOUND');
+            error.code = 'CALIBRATION_REPORT_NOT_FOUND';
+            throw error;
+          }
+          const newCalDate = String(normalizedChanges.calibrationDate);
+          const prevCalDate = String(beforeReport?.date || before?.lastCalibrationDate || '').slice(0, 10);
+
+          if (newCalDate !== prevCalDate) {
+            const evidenceText = String(
+              normalizedChanges.calibrationDateEvidence || beforeReport?.calibrationDateEvidence || '',
+            ).trim();
+            if (evidenceText.length < 3) {
+              const error: any = new Error('CALIBRATION_DATE_EVIDENCE_REQUIRED');
+              error.code = 'CALIBRATION_DATE_EVIDENCE_REQUIRED';
+              throw error;
+            }
+
+            // Verifica modalidade da ficha (Laboratório Permanente vs Calibração em campo)
+            const effectiveLoc = String(
+              beforeReport?.calibrationLocation || before?.calibrationLocation || '',
+            ).trim();
+            const isFieldCal = effectiveLoc === 'Calibração em campo';
+            const intakeIso = String(before?.dataEntrada || '').slice(0, 10);
+            if (
+              !isFieldCal &&
+              /^\d{4}-\d{2}-\d{2}$/.test(intakeIso) &&
+              newCalDate < intakeIso &&
+              req.body?.confirmBeforeIntakeDate !== true
+            ) {
+              const error: any = new Error(`CALIBRATION_DATE_BEFORE_INTAKE:${intakeIso}`);
+              error.code = 'CALIBRATION_DATE_BEFORE_INTAKE';
+              error.intakeDate = intakeIso;
+              throw error;
+            }
+
+            // Verifica validade dos padrões vinculados à ficha na nova data de calibração
+            const reportStandards: any[] = Array.isArray(beforeReport?.referenceStandards)
+              ? beforeReport.referenceStandards
+              : [];
+            for (const std of reportStandards) {
+              if (!std) continue;
+              const expIso = String(std.expirationDate || '').slice(0, 10);
+              if (/^\d{4}-\d{2}-\d{2}$/.test(expIso) && newCalDate > expIso) {
+                const stdLabel = String(std.identification || std.certificateNumber || std.id || 'Padrão');
+                const error: any = new Error(`STANDARD_EXPIRED_ON_CALIBRATION_DATE:${stdLabel}:${expIso}`);
+                error.code = 'STANDARD_EXPIRED_ON_CALIBRATION_DATE';
+                error.standardLabel = stdLabel;
+                error.expirationDate = expIso;
+                throw error;
+              }
+            }
+          }
+        }
+
+        // Separa e compara alterações efetivas (priorizando o valor atual do report para campos da ficha)
+        const reportSpecificFieldMap: Record<string, string> = {
+          calibrationDate: 'date',
+          calibrationDateEvidence: 'calibrationDateEvidence',
+          instrumentTechnology: 'instrumentTechnology',
+          calibrationProcedure: 'calibrationProcedure',
+          calibrationProcedureRevision: 'calibrationProcedureRevision',
+          metrologicalNorm: 'metrologicalNorm',
+          calibrationMethodDescription: 'calibrationMethodDescription',
+          manufacturerAccuracyClass: 'manufacturerAccuracyClass',
+        };
+
+        const effectiveInstrumentChanges: Record<string, any> = {};
+        const effectiveReportChanges: Record<string, any> = {};
         const auditChanges: Array<{ field: string; label: string; before: string; after: string }> = [];
+
         for (const [key, value] of Object.entries(normalizedChanges)) {
+          if (key === 'calibrationDateEvidence' && !Object.prototype.hasOwnProperty.call(normalizedChanges, 'calibrationDate')) {
+            continue;
+          }
+
+          if (Object.prototype.hasOwnProperty.call(reportSpecificFieldMap, key)) {
+            const reportProp = reportSpecificFieldMap[key];
+            const prevFromReport =
+              beforeReport && beforeReport[reportProp] !== undefined && beforeReport[reportProp] !== null
+                ? String(beforeReport[reportProp])
+                : key === 'calibrationDate'
+                  ? String(before?.lastCalibrationDate || '')
+                  : before?.[key] != null
+                    ? String(before[key])
+                    : '';
+            const nextStr = value == null ? '' : String(value);
+            if (prevFromReport === nextStr) continue;
+
+            if (targetReportDoc) {
+              effectiveReportChanges[reportProp] = value;
+            }
+
+            if (key === 'calibrationDate') {
+              if (isEditingLatestActiveReport) {
+                effectiveInstrumentChanges.lastCalibrationDate = nextStr;
+                effectiveInstrumentChanges.nextCalibrationDate = computeNextCalibrationDateFromPeriodicity(
+                  nextStr,
+                  before,
+                  prevFromReport,
+                );
+              }
+            } else if (key !== 'calibrationDateEvidence') {
+              // Sincroniza no cadastro do instrumento apenas se estiver editando a ficha ativa atual (ou se não houver outra ficha)
+              if (isEditingLatestActiveReport || !targetReportDoc) {
+                effectiveInstrumentChanges[key] = value;
+              }
+            }
+
+            auditChanges.push({
+              field: key,
+              label: ADMIN_INSTRUMENT_CORRECTION_LABELS[key] || key,
+              before: prevFromReport.slice(0, 700),
+              after: nextStr.slice(0, 700),
+            });
+            continue;
+          }
+
           const previous = before?.[key] == null ? '' : String(before[key]);
           const next = value == null ? '' : String(value);
           if (previous === next) continue;
-          effectiveChanges[key] = value;
+          effectiveInstrumentChanges[key] = value;
           auditChanges.push({
             field: key,
             label: ADMIN_INSTRUMENT_CORRECTION_LABELS[key] || key,
@@ -4295,6 +4578,7 @@ app.post(
 
         if (auditChanges.length === 0) {
           updatedInstrument = { id: snapshot.id, ...before };
+          updatedReport = targetReportDoc ? { id: targetReportDoc.id, ...beforeReport } : null;
           return;
         }
 
@@ -4308,9 +4592,13 @@ app.post(
           'rangeMin2',
           'rangeMax2',
           'unit2',
+          'instrumentTechnology',
+          'calibrationProcedure',
+          'metrologicalNorm',
+          'calibrationMethodDescription',
         ] as const;
         const hasSnapshotSyncField = snapshotSyncKeys.some((k) =>
-          Object.prototype.hasOwnProperty.call(effectiveChanges, k),
+          Object.prototype.hasOwnProperty.call(effectiveInstrumentChanges, k),
         );
         if (
           hasSnapshotSyncField &&
@@ -4323,45 +4611,122 @@ app.post(
             ...before.registrationSnapshot.data,
           };
           for (const k of snapshotSyncKeys) {
-            if (Object.prototype.hasOwnProperty.call(effectiveChanges, k)) {
-              nextSnapshotData[k] = effectiveChanges[k];
+            if (Object.prototype.hasOwnProperty.call(effectiveInstrumentChanges, k)) {
+              nextSnapshotData[k] = effectiveInstrumentChanges[k];
             }
           }
-          effectiveChanges.registrationSnapshot = {
+          effectiveInstrumentChanges.registrationSnapshot = {
             ...before.registrationSnapshot,
             data: nextSnapshotData,
           };
           registrationSnapshotModified = true;
         }
 
-        let calibrationReportsModified = false;
-        if (
-          Object.prototype.hasOwnProperty.call(effectiveChanges, 'subdivision') ||
-          Object.prototype.hasOwnProperty.call(effectiveChanges, 'unitNegative') ||
-          Object.prototype.hasOwnProperty.call(effectiveChanges, 'rangeMin') ||
-          Object.prototype.hasOwnProperty.call(effectiveChanges, 'rangeMax')
-        ) {
-          const activeReports = reportsSnapshot.docs.filter((docSnapshot) => docSnapshot.data()?.isDeleted !== true);
-          for (const reportDoc of activeReports) {
-            const reportUpdatePayload: Record<string, any> = { updatedAt: nowIso };
-            if (Object.prototype.hasOwnProperty.call(effectiveChanges, 'subdivision')) {
-              reportUpdatePayload.subdivision = effectiveChanges.subdivision;
-            }
-            if (Object.prototype.hasOwnProperty.call(effectiveChanges, 'unitNegative')) {
-              reportUpdatePayload.unitNegative = effectiveChanges.unitNegative;
-            }
-            if (Object.prototype.hasOwnProperty.call(effectiveChanges, 'rangeMin')) {
-              reportUpdatePayload.calibrationRangeMin = effectiveChanges.rangeMin;
-            }
-            if (Object.prototype.hasOwnProperty.call(effectiveChanges, 'rangeMax')) {
-              reportUpdatePayload.calibrationRangeMax = effectiveChanges.rangeMax;
-            }
-            transaction.update(reportDoc.ref, reportUpdatePayload);
-            calibrationReportsModified = true;
+        // Sincroniza subdivisão / faixa negativa / faixa 1 especificamente na ficha alvo (targetReportDoc)
+        if (targetReportDoc) {
+          if (Object.prototype.hasOwnProperty.call(effectiveInstrumentChanges, 'subdivision')) {
+            effectiveReportChanges.subdivision = effectiveInstrumentChanges.subdivision;
+          }
+          if (Object.prototype.hasOwnProperty.call(effectiveInstrumentChanges, 'unitNegative')) {
+            effectiveReportChanges.unitNegative = effectiveInstrumentChanges.unitNegative;
+          }
+          if (Object.prototype.hasOwnProperty.call(effectiveInstrumentChanges, 'rangeMin')) {
+            effectiveReportChanges.calibrationRangeMin = effectiveInstrumentChanges.rangeMin;
+          }
+          if (Object.prototype.hasOwnProperty.call(effectiveInstrumentChanges, 'rangeMax')) {
+            effectiveReportChanges.calibrationRangeMax = effectiveInstrumentChanges.rangeMax;
           }
         }
 
-        transaction.update(instrumentRef, { ...effectiveChanges, updatedAt: nowIso });
+        let calibrationReportsModified = false;
+        if (targetReportDoc && (Object.keys(effectiveReportChanges).length > 0 || auditChanges.length > 0)) {
+          // Controle de revisão documental (ABNT NBR ISO/IEC 17025:2017 item 7.8.8 — Seção 8)
+          const nextRevision = (Number(beforeReport?.certificateRevision) || 0) + 1;
+          createdRevisionNumber = nextRevision;
+
+          const previousValuesObj: Record<string, any> = {};
+          const newValuesObj: Record<string, any> = {};
+          for (const ch of auditChanges) {
+            previousValuesObj[ch.field] = ch.before;
+            newValuesObj[ch.field] = ch.after;
+          }
+
+          const revisionEntry = {
+            revision: nextRevision,
+            revisedAt: nowIso,
+            revisedBy: actorName,
+            revisedByUid: actorUid,
+            reason,
+            status: 'authorized' as const,
+            ...(normalizedChanges.calibrationDateEvidence
+              ? { calibrationDateEvidence: String(normalizedChanges.calibrationDateEvidence) }
+              : {}),
+            changedFields: auditChanges.map((c) => c.field),
+            previousValues: previousValuesObj,
+            newValues: newValuesObj,
+            previousReportSnapshot: {
+              reportId: targetReportDoc.id,
+              certNumber: beforeReport?.certNumber || before?.certificateNumber || '',
+              date: beforeReport?.date ?? null,
+              instrumentTechnology: beforeReport?.instrumentTechnology ?? before?.instrumentTechnology ?? null,
+              calibrationProcedure: beforeReport?.calibrationProcedure ?? before?.calibrationProcedure ?? null,
+              calibrationProcedureRevision: beforeReport?.calibrationProcedureRevision ?? null,
+              metrologicalNorm: beforeReport?.metrologicalNorm ?? before?.metrologicalNorm ?? null,
+              calibrationMethodDescription: beforeReport?.calibrationMethodDescription ?? null,
+              subdivision: beforeReport?.subdivision ?? before?.subdivision ?? null,
+              calibrationRangeMin: beforeReport?.calibrationRangeMin ?? before?.rangeMin ?? null,
+              calibrationRangeMax: beforeReport?.calibrationRangeMax ?? before?.rangeMax ?? null,
+              unitNegative: beforeReport?.unitNegative ?? before?.unitNegative ?? null,
+              certificateIssuedAt: beforeReport?.certificateIssuedAt ?? null,
+              certificateRevision: beforeReport?.certificateRevision ?? 0,
+            },
+          };
+
+          const existingHistory = Array.isArray(beforeReport?.certificateRevisionHistory)
+            ? beforeReport.certificateRevisionHistory
+            : [];
+
+          const reportUpdatePayload: Record<string, any> = {
+            ...effectiveReportChanges,
+            certificateRevision: nextRevision,
+            certificateRevisedAt: nowIso,
+            certificateRevisedBy: actorName,
+            certificateRevisedByUid: actorUid,
+            certificateRevisionReason: reason,
+            certificateRevisionStatus: 'authorized',
+            certificateRevisionHistory: [...existingHistory, revisionEntry],
+            // Preserva certificateIssuedAt original se já existia, ou registra data de emissão base se ainda estava ausente
+            ...(!beforeReport?.certificateIssuedAt
+              ? {
+                  certificateIssuedAt:
+                    beforeReport?.updatedAt || beforeReport?.date || nowIso,
+                }
+              : {}),
+            updatedAt: nowIso,
+          };
+
+          transaction.update(targetReportDoc.ref, reportUpdatePayload);
+
+          const revisionDocRef = firestoreDb!.collection('certificateRevisions').doc();
+          transaction.set(revisionDocRef, {
+            id: revisionDocRef.id,
+            reportId: targetReportDoc.id,
+            instrumentId,
+            clientId: beforeReport?.clientId || before?.clientId || '',
+            certNumber: beforeReport?.certNumber || before?.certificateNumber || '',
+            ...revisionEntry,
+            createdAt: nowIso,
+            immutable: true,
+          });
+
+          calibrationReportsModified = true;
+          updatedReport = { id: targetReportDoc.id, ...beforeReport, ...reportUpdatePayload };
+        }
+
+        if (Object.keys(effectiveInstrumentChanges).length > 0) {
+          transaction.update(instrumentRef, { ...effectiveInstrumentChanges, updatedAt: nowIso });
+        }
+
         transaction.set(auditRef, {
           action: 'INSTRUMENT_ADMIN_CORRECTION',
           entityType: 'instrument',
@@ -4371,10 +4736,13 @@ app.post(
           actorRole,
           createdAt: nowIso,
           immutable: true,
-          summary: `Correção administrativa no instrumento ${asLimitedString(before.certificateNumber || before.coma || before.tag || instrumentId, 160)}`,
+          summary: `Correção administrativa no certificado/instrumento ${asLimitedString(beforeReport?.certNumber || before.certificateNumber || before.coma || before.tag || instrumentId, 160)}${createdRevisionNumber ? ` (Revisão ${String(createdRevisionNumber).padStart(2, '0')})` : ''}`,
           metadata: {
             reason,
-            certificateNumber: asLimitedString(before.certificateNumber || before.coma, 180),
+            reportId: targetReportDoc?.id || null,
+            certificateRevision: createdRevisionNumber,
+            calibrationDateEvidence: normalizedChanges.calibrationDateEvidence || null,
+            certificateNumber: asLimitedString(beforeReport?.certNumber || before.certificateNumber || before.coma, 180),
             instrumentStatus: asLimitedString(before.status, 120),
             calibrationPreserved: true,
             calibrationReportsModified,
@@ -4382,17 +4750,123 @@ app.post(
             changedFields: auditChanges,
           },
         });
-        updatedInstrument = { id: snapshot.id, ...before, ...effectiveChanges, updatedAt: nowIso };
+        updatedInstrument = { id: snapshot.id, ...before, ...effectiveInstrumentChanges, updatedAt: nowIso };
       });
 
-      return res.json({ success: true, instrument: updatedInstrument });
+      return res.json({
+        success: true,
+        instrument: updatedInstrument,
+        report: updatedReport,
+        certificateRevision: createdRevisionNumber,
+      });
     } catch (error: any) {
       const code = String(error?.code || error?.message || '');
       if (code.includes('INSTRUMENT_NOT_FOUND')) return res.status(404).json({ error: 'INSTRUMENT_NOT_FOUND' });
       if (code.includes('CALIBRATION_NOT_FINALIZED')) {
         return res.status(409).json({ error: 'CALIBRATION_NOT_FINALIZED', message: 'Use a edição normal antes da conclusão da calibração.' });
       }
+      if (code.includes('REPORT_INSTRUMENT_MISMATCH')) {
+        return res.status(400).json({
+          error: 'REPORT_INSTRUMENT_MISMATCH',
+          message: 'A ficha de calibração informada não pertence ao instrumento selecionado.',
+        });
+      }
+      if (code.includes('CALIBRATION_REPORT_NOT_FOUND')) {
+        return res.status(404).json({
+          error: 'CALIBRATION_REPORT_NOT_FOUND',
+          message: 'Não foi encontrada ficha de calibração ativa para aplicar a correção de data.',
+        });
+      }
+      if (code.includes('CALIBRATION_DATE_EVIDENCE_REQUIRED')) {
+        return res.status(400).json({
+          error: 'CALIBRATION_DATE_EVIDENCE_REQUIRED',
+          message: 'Informe a referência à evidência documental da data efetiva da calibração (ex.: número da OS, ficha de campo ou registro de bancada).',
+        });
+      }
+      if (code.includes('CALIBRATION_DATE_BEFORE_INTAKE')) {
+        return res.status(400).json({
+          error: 'CALIBRATION_DATE_BEFORE_INTAKE',
+          message: `Em calibração no laboratório permanente, a data de calibração não pode ser anterior à data de entrada física do instrumento (${error?.intakeDate || ''}).`,
+        });
+      }
+      if (code.includes('STANDARD_EXPIRED_ON_CALIBRATION_DATE')) {
+        return res.status(409).json({
+          error: 'STANDARD_EXPIRED_ON_CALIBRATION_DATE',
+          message: `Bloqueio Metrológico (ISO/IEC 17025): O padrão ${error?.standardLabel || ''} estava vencido na data informada (validade ${error?.expirationDate || ''}). A correção simples não pode ser concluída automaticamente.`,
+        });
+      }
       console.error('Instrument admin correction failed:', error);
+      return res.status(500).json({ error: 'INTERNAL_SERVER_ERROR' });
+    }
+  },
+);
+
+// Seção 7 — Persistência idempotente da data de primeira emissão do certificado (certificateIssuedAt)
+app.post(
+  '/api/internal/certificates/:instrumentId/issue',
+  requireAuth,
+  requireInternalAccount,
+  async (req: AuthRequest, res) => {
+    if (!firestoreDb) return res.status(503).json({ error: 'FIRESTORE_UNAVAILABLE' });
+    const instrumentId = asLimitedString(req.params.instrumentId, 180);
+    const requestedReportId = asLimitedString(req.body?.reportId, 180);
+    if (!instrumentId) return res.status(400).json({ error: 'INVALID_INSTRUMENT_ID' });
+
+    try {
+      const nowIso = new Date().toISOString();
+      const actorName =
+        asLimitedString(req.user?.name || req.user?.email, 160) || 'Operador COMANINS';
+      const actorUid = asLimitedString(req.user?.uid, 160);
+
+      const reportQuery = firestoreDb
+        .collection('calibrationReports')
+        .where('instrumentId', '==', instrumentId);
+      const reportsSnap = await reportQuery.get();
+      const activeDocs = reportsSnap.docs
+        .filter((d) => d.data()?.isDeleted !== true)
+        .sort((a, b) => {
+          const da = String(a.data()?.updatedAt || a.data()?.date || '');
+          const db = String(b.data()?.updatedAt || b.data()?.date || '');
+          return db.localeCompare(da);
+        });
+
+      const targetDoc = requestedReportId
+        ? activeDocs.find((d) => d.id === requestedReportId) || null
+        : activeDocs[0] || null;
+
+      if (!targetDoc) {
+        return res.status(404).json({ error: 'CALIBRATION_REPORT_NOT_FOUND' });
+      }
+
+      const data = targetDoc.data() || {};
+      if (data.instrumentId !== instrumentId) {
+        return res.status(400).json({ error: 'REPORT_INSTRUMENT_MISMATCH' });
+      }
+
+      if (data.certificateIssuedAt) {
+        return res.json({
+          success: true,
+          reportId: targetDoc.id,
+          certificateIssuedAt: data.certificateIssuedAt,
+          alreadyIssued: true,
+        });
+      }
+
+      await targetDoc.ref.update({
+        certificateIssuedAt: nowIso,
+        certificateIssuedBy: actorName,
+        certificateIssuedByUid: actorUid,
+        updatedAt: nowIso,
+      });
+
+      return res.json({
+        success: true,
+        reportId: targetDoc.id,
+        certificateIssuedAt: nowIso,
+        alreadyIssued: false,
+      });
+    } catch (error) {
+      console.error('Failed to record certificate first issuance:', error);
       return res.status(500).json({ error: 'INTERNAL_SERVER_ERROR' });
     }
   },
