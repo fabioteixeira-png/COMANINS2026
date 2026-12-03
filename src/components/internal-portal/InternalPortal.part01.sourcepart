@@ -103,6 +103,7 @@ import {
   openCorporateFile,
   downloadCorporateFile,
   recordCertificateFirstIssuance,
+  syncFieldEnvironmentalRecords,
 } from "../lib/firebase";
 import {
   compressMultipleImages,
@@ -269,6 +270,14 @@ import {
   formatCertificateIssuedDateDisplay,
   hasPersistedTransmitterCurveEvaluation,
   formatStandardForCertificateSection7,
+  FieldEnvironmentalRecord,
+  RAC_DEFAULT_INITIAL_TIME,
+  RAC_DEFAULT_FINAL_TIME,
+  matchFieldEnvironmentalRecordForCalibration,
+  normalizeOperationalUnitId,
+  normalizeDateIsoOnly,
+  getCurrentBahiaDateIso,
+  resolveClientOperationalUnits,
 } from "../types";
 import ComaninsLogo from "./ComaninsLogo";
 import EmployeeManagement from "./EmployeeManagement";
@@ -281,6 +290,10 @@ import InternalCommunication from "./InternalCommunication";
 import AccessProfileManagement from "./AccessProfileManagement";
 import BoxLabelSheet from "./BoxLabelSheet";
 import CalibrationFieldSheetsTab from "./CalibrationFieldSheetsTab";
+import {
+  FieldEnvironmentalRecordModule,
+  FieldCalibrationRacBenchPanel,
+} from "./FieldEnvironmentalRecordModule";
 import { generateAuthKey, getReportAuthKey } from "../utils/authKey";
 import {
   activeTabAccessModule,
@@ -2013,6 +2026,14 @@ export default function InternalPortal({
         activeReport?.calibrationDateEvidence ||
         instrument.calibrationDateEvidence ||
         "",
+      operationalUnitId:
+        activeReport?.operationalUnitId ||
+        instrument.operationalUnitId ||
+        "",
+      operationalUnitName:
+        activeReport?.operationalUnitName ||
+        instrument.operationalUnitName ||
+        "",
       calibrationProcedure: effectiveProc,
       calibrationProcedureRevision:
         activeReport?.calibrationProcedureRevision ||
@@ -2261,6 +2282,16 @@ export default function InternalPortal({
       if (rawCalDate) {
         changes.calibrationDate = rawCalDate;
         changes.calibrationDateEvidence = String(adminCorrectionForm.calibrationDateEvidence || "").trim();
+      }
+      if (isFieldCalibrationModality(adminCorrectionTarget.calibrationLocation)) {
+        const nextUnitName = String(adminCorrectionForm.operationalUnitName || "").trim();
+        const nextUnitId =
+          String(adminCorrectionForm.operationalUnitId || "").trim() ||
+          (nextUnitName ? normalizeOperationalUnitId(nextUnitName) : "");
+        if (nextUnitId || nextUnitName) {
+          changes.operationalUnitId = nextUnitId;
+          changes.operationalUnitName = nextUnitName || nextUnitId;
+        }
       }
       if (rawRangeMin !== "") {
         changes.rangeMin = Number(rawRangeMin.replace(",", "."));
@@ -2714,6 +2745,24 @@ export default function InternalPortal({
   const [benchCalibrationLocation, setBenchCalibrationLocation] = useState<string>(
     CALIBRATION_LOCATION_LABORATORY,
   );
+  const [fieldEnvironmentalRecords, setFieldEnvironmentalRecords] = useState<
+    FieldEnvironmentalRecord[]
+  >([]);
+  const [racModulePrefill, setRacModulePrefill] = useState<{
+    clientId?: string;
+    unitId?: string;
+    unitName?: string;
+    serviceDate?: string;
+  } | null>(null);
+  const [benchOperationalUnitId, setBenchOperationalUnitId] = useState<string>("");
+  const [benchOperationalUnitName, setBenchOperationalUnitName] = useState<string>("");
+  const [benchFieldPeriodStart, setBenchFieldPeriodStart] = useState<string>(
+    RAC_DEFAULT_INITIAL_TIME,
+  );
+  const [benchFieldPeriodEnd, setBenchFieldPeriodEnd] = useState<string>(
+    RAC_DEFAULT_FINAL_TIME,
+  );
+  const [benchSelectedRacId, setBenchSelectedRacId] = useState<string>("");
   const [benchCalibrationProcedure, setBenchCalibrationProcedure] = useState<string>("PR-001-2017");
   const [showAllTypeOptions, setShowAllTypeOptions] = useState<boolean>(false);
 
@@ -3914,6 +3963,11 @@ export default function InternalPortal({
         setReferenceStandards(list || []);
       }),
     );
+    unsubs.push(
+      syncFieldEnvironmentalRecords((list) => {
+        setFieldEnvironmentalRecords(list || []);
+      }),
+    );
 
     return unsubscribeAll;
   }, []);
@@ -4428,6 +4482,16 @@ Status atual: ${e.status}.`,
             ? CALIBRATION_LOCATION_FIELD
             : CALIBRATION_LOCATION_LABORATORY;
         setBenchCalibrationLocation(initialLocation);
+        setBenchOperationalUnitId(inst.operationalUnitId || "");
+        setBenchOperationalUnitName(inst.operationalUnitName || "");
+        setBenchFieldPeriodStart(inst.fieldServicePeriodStart || RAC_DEFAULT_INITIAL_TIME);
+        setBenchFieldPeriodEnd(inst.fieldServicePeriodEnd || RAC_DEFAULT_FINAL_TIME);
+        setBenchSelectedRacId(inst.fieldEnvironmentalRecordId || "");
+        if (initialLocation === CALIBRATION_LOCATION_FIELD) {
+          setBenchCalibrationDate(
+            normalizeDateIsoOnly(inst.lastCalibrationDate) || getCurrentBahiaDateIso(),
+          );
+        }
         setBenchCalibrationProcedure(
           resolveCalibrationProcedure({
             instrumentType: detectedType,
@@ -5412,6 +5476,7 @@ Status atual: ${e.status}.`,
         payslips,
         rncReports,
         auditLogs,
+        fieldEnvironmentalRecords,
       };
 
       const jsonString = JSON.stringify(backupObj, null, 2);
@@ -6336,6 +6401,11 @@ Status atual: ${e.status}.`,
       // Ao retornar para Laboratório Permanente, limpa qualquer estado de dispensa ambiental de campo
       setBenchEnvironmentalStatus("measured");
       setBenchEnvironmentalJustification("");
+      setBenchOperationalUnitId("");
+      setBenchOperationalUnitName("");
+      setBenchFieldPeriodStart(RAC_DEFAULT_INITIAL_TIME);
+      setBenchFieldPeriodEnd(RAC_DEFAULT_FINAL_TIME);
+      setBenchSelectedRacId("");
     }
   };
 
@@ -7261,21 +7331,26 @@ Status atual: ${e.status}.`,
         return;
       }
     } else {
-      // Calibração em Campo: validação conforme controle de condição ambiental
-      const fieldEnvCheck = evaluateEnvironmentalCompliance({
-        calibrationLocation: CALIBRATION_LOCATION_FIELD,
-        temperature: benchTemperature,
-        humidity: benchHumidity,
-        environmentalConditionStatus: benchEnvironmentalStatus,
-        environmentalConditionJustification: benchEnvironmentalJustification,
-      });
-      if (!fieldEnvCheck.valid) {
+      // Calibração em Campo: data efetiva não pode ser futura; condições ambientais vêm do RAC
+      if (benchCalibrationDate && !/^\d{4}-\d{2}-\d{2}$/.test(benchCalibrationDate)) {
         setBenchSubmitting(false);
-        setBenchErrorMessage(fieldEnvCheck.errorMessage || "Condição ambiental de campo inválida.");
-        alert(
-          fieldEnvCheck.errorMessage ||
-            "Verifique o preenchimento das condições ambientais de campo.",
-        );
+        alert("Informe uma data efetiva de calibração em campo válida.");
+        return;
+      }
+      if (benchCalibrationDate && benchCalibrationDate > currentCalibrationDate()) {
+        setBenchSubmitting(false);
+        alert("A data efetiva de calibração em campo não pode estar no futuro.");
+        return;
+      }
+      if (
+        benchEnvironmentalStatus === "not_required" &&
+        benchEnvironmentalJustification.trim().length < 10
+      ) {
+        setBenchSubmitting(false);
+        const msg =
+          "Ao marcar dispensa ambiental documentada em campo, informe a justificativa técnica (mínimo de 10 caracteres).";
+        setBenchErrorMessage(msg);
+        alert(msg);
         return;
       }
     }
@@ -7994,26 +8069,85 @@ Status atual: ${e.status}.`,
               ? benchDroopLimitPercent
               : undefined,
           observations: benchObs,
-          temperature: parseOptionalFiniteNumber(benchTemperature),
-          humidity: parseOptionalFiniteNumber(benchHumidity),
-          environmentalConditionStatus: isFieldCalibrationModality(benchCalibrationLocation)
-            ? benchEnvironmentalStatus
-            : "measured",
-          environmentalConditionJustification:
-            isFieldCalibrationModality(benchCalibrationLocation) &&
-            benchEnvironmentalStatus === "not_required"
-              ? benchEnvironmentalJustification.trim()
-              : undefined,
-          environmentalConditionReviewedBy:
-            isFieldCalibrationModality(benchCalibrationLocation) &&
-            benchEnvironmentalStatus === "not_required"
-              ? benchTechnician || currentUser?.name || "Responsável Técnico"
-              : undefined,
-          environmentalConditionReviewedAt:
-            isFieldCalibrationModality(benchCalibrationLocation) &&
-            benchEnvironmentalStatus === "not_required"
-              ? new Date().toISOString()
-              : undefined,
+          ...(() => {
+            if (!isFieldCalibrationModality(benchCalibrationLocation)) {
+              return {
+                temperature: parseOptionalFiniteNumber(benchTemperature),
+                humidity: parseOptionalFiniteNumber(benchHumidity),
+                environmentalConditionStatus: "measured" as EnvironmentalConditionStatus,
+              };
+            }
+            const instClient = clients.find((c) => c.id === activeInst?.clientId);
+            const effFieldDate =
+              normalizeDateIsoOnly(benchCalibrationDate) || getCurrentBahiaDateIso();
+            const racMatch =
+              benchEnvironmentalStatus === "not_required"
+                ? null
+                : matchFieldEnvironmentalRecordForCalibration({
+                    instrument: activeInst,
+                    fieldEnvironmentalRecords,
+                    client: instClient,
+                    explicitServiceDate: effFieldDate,
+                    explicitUnitId: benchOperationalUnitId,
+                    explicitUnitName: benchOperationalUnitName,
+                    explicitPeriodStart: benchFieldPeriodStart,
+                    explicitPeriodEnd: benchFieldPeriodEnd,
+                    explicitRacId: benchSelectedRacId,
+                  });
+            const resolvedTemp =
+              racMatch?.snapshot?.averageTemperatureC ??
+              parseOptionalFiniteNumber(benchTemperature);
+            const resolvedHum =
+              racMatch?.snapshot?.averageRelativeHumidityPct ??
+              parseOptionalFiniteNumber(benchHumidity);
+            return {
+              temperature: resolvedTemp,
+              humidity: resolvedHum,
+              environmentalConditionStatus:
+                benchEnvironmentalStatus === "not_required"
+                  ? ("not_required" as EnvironmentalConditionStatus)
+                  : racMatch?.status === "rac_completed" && racMatch.snapshot
+                    ? ("measured" as EnvironmentalConditionStatus)
+                    : ("pending_review" as EnvironmentalConditionStatus),
+              environmentalConditionJustification:
+                benchEnvironmentalStatus === "not_required"
+                  ? benchEnvironmentalJustification.trim()
+                  : undefined,
+              environmentalConditionReviewedBy:
+                benchEnvironmentalStatus === "not_required"
+                  ? benchTechnician || currentUser?.name || "Responsável Técnico"
+                  : undefined,
+              environmentalConditionReviewedAt:
+                benchEnvironmentalStatus === "not_required"
+                  ? new Date().toISOString()
+                  : undefined,
+              operationalUnitId:
+                benchOperationalUnitId ||
+                (benchOperationalUnitName
+                  ? normalizeOperationalUnitId(benchOperationalUnitName)
+                  : undefined),
+              operationalUnitName: benchOperationalUnitName || benchOperationalUnitId || undefined,
+              fieldServicePeriodStart: benchFieldPeriodStart || RAC_DEFAULT_INITIAL_TIME,
+              fieldServicePeriodEnd: benchFieldPeriodEnd || RAC_DEFAULT_FINAL_TIME,
+              fieldEnvironmentalRecordId:
+                racMatch?.status === "rac_completed" && racMatch.rac
+                  ? racMatch.rac.id
+                  : undefined,
+              fieldEnvironmentalRecordRevision:
+                racMatch?.status === "rac_completed" && racMatch.rac
+                  ? racMatch.rac.revision || 1
+                  : undefined,
+              fieldEnvironmentalSnapshot:
+                racMatch?.status === "rac_completed" && racMatch.snapshot
+                  ? racMatch.snapshot
+                  : undefined,
+              matchedFieldRac:
+                racMatch?.status === "rac_completed" && racMatch.rac
+                  ? racMatch.rac
+                  : undefined,
+              allowFieldPendingRacSave: true,
+            };
+          })(),
           registrationEvidenceType: activeInst?.registrationEvidenceType,
           registrationEvidenceSource: activeInst?.registrationEvidenceSource,
           curveCount:
@@ -8039,9 +8173,11 @@ Status atual: ${e.status}.`,
           standardRangeValidationRequired: true,
           approved: true,
           materialsUsed: benchMaterialsUsed,
-          calibrationDate: activeInst?.manualCalibrationDateAllowed
-            ? benchCalibrationDate
-            : undefined,
+          calibrationDate:
+            activeInst?.manualCalibrationDateAllowed ||
+            isFieldCalibrationModality(benchCalibrationLocation)
+              ? benchCalibrationDate
+              : undefined,
           calibrationRangeMin:
             benchCalibrationRangeMin !== "" ? Number(benchCalibrationRangeMin) : undefined,
           calibrationRangeMax:
@@ -8135,6 +8271,11 @@ Status atual: ${e.status}.`,
           setBenchSubdivision("");
           setIsCustomCalibrationRange(false);
           setBenchCalibrationLocation(CALIBRATION_LOCATION_LABORATORY);
+          setBenchOperationalUnitId("");
+          setBenchOperationalUnitName("");
+          setBenchFieldPeriodStart(RAC_DEFAULT_INITIAL_TIME);
+          setBenchFieldPeriodEnd(RAC_DEFAULT_FINAL_TIME);
+          setBenchSelectedRacId("");
           setBenchCalibrationProcedure("PR-001-2017");
           setBenchCalibrationDate(currentCalibrationDate());
           setBenchTemperature("");
@@ -8569,6 +8710,11 @@ Recomenda-se manutenção/diagnóstico, ajuste quando aplicável e posterior rec
       setBenchEnvironmentalStatus("measured");
       setBenchEnvironmentalJustification("");
       setBenchCalibrationLocation(CALIBRATION_LOCATION_LABORATORY);
+      setBenchOperationalUnitId("");
+      setBenchOperationalUnitName("");
+      setBenchFieldPeriodStart(RAC_DEFAULT_INITIAL_TIME);
+      setBenchFieldPeriodEnd(RAC_DEFAULT_FINAL_TIME);
+      setBenchSelectedRacId("");
       setActiveTab("instruments");
 
       setShowRncModal(false);

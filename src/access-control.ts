@@ -311,6 +311,7 @@ export const activeTabAccessModule = (activeTab: string): AccessModuleId | null 
     certificados: "calibration",
     etiquetas: "calibration",
     fichas_calibracao: "calibration",
+    rac_campo: "calibration",
     minha_assinatura: "digital_signature",
     field_service: "field_service",
     controle_estoque: "inventory",

@@ -552,6 +552,10 @@ service cloud.firestore {
           'unitNegative', 'rangeMin',
           'calibrationRangeMin', 'calibrationRangeMax', 'calibrationRange', 'isCustomCalibrationRange',
           'calibrationLocation', 'calibrationProcedure',
+          'operationalUnitId', 'operationalUnitName',
+          'fieldServicePeriodStart', 'fieldServicePeriodEnd',
+          'fieldEnvironmentalRecordId', 'fieldEnvironmentalRecordRevision',
+          'fieldEnvironmentalSnapshot', 'fieldEnvironmentalUncertaintyMemory',
           'manualCalibrationDateAllowed', 'reissueSuggestedCalibrationDate',
           'calibrationStartedAt', 'calibrationTechnicianName', 'calibrationPreviousStatus',
           'adminCalibrationReplacementPending',
@@ -614,8 +618,35 @@ service cloud.firestore {
           'certificateIssuedAt',
           'certificateIssuedBy',
           'certificateIssuedByUid',
+          'fieldEnvironmentalRecordId',
+          'fieldEnvironmentalRecordRevision',
+          'fieldEnvironmentalSnapshot',
+          'fieldEnvironmentalUncertaintyMemory',
+          'temperature',
+          'humidity',
+          'environmentalConditionStatus',
+          'operationalUnitId',
+          'operationalUnitName',
           'updatedAt'
         ]);
+    }
+
+    function isValidRacMeasurement(m) {
+      return m is map
+        && m.time is string
+        && m.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && m.recordedAt is string
+        && m.temperatureC is number
+        && m.temperatureC >= -40 && m.temperatureC <= 85
+        && m.relativeHumidityPct is number
+        && m.relativeHumidityPct >= 0 && m.relativeHumidityPct <= 100;
+    }
+
+    function isValidRacId(recordId) {
+      return recordId is string
+        && recordId.size() >= 8
+        && recordId.size() <= 140
+        && recordId.matches('^[a-zA-Z0-9_-]+$');
     }
 
     // Dados operacionais exibidos no Portal do Cliente.
@@ -679,6 +710,129 @@ service cloud.firestore {
     match /certificateRevisions/{revisionId} {
       allow read: if hasModule('calibration');
       allow write: if false;
+    }
+    match /fieldEnvironmentalRecords/{recordId} {
+      // Registro Ambiental de Campo (RAC): leitura para quem acessa Calibração, Campo ou Auditoria.
+      allow read: if hasModule('calibration') || hasModule('field_service') || hasModule('audit');
+
+      // Criação permitida apenas para contas internas com edição de calibração ou campo,
+      // sempre nascendo com status == 'open', revision == 1, medição inicial válida e criador autenticado.
+      allow create: if (hasEditModule('calibration') || hasEditModule('field_service'))
+        && isValidRacId(recordId)
+        && archiveFieldsAbsentOnCreate()
+        && request.resource.data.id == recordId
+        && request.resource.data.racCode is string
+        && request.resource.data.racCode.size() >= 6 && request.resource.data.racCode.size() <= 40
+        && request.resource.data.clientId is string && request.resource.data.clientId.size() > 0
+        && request.resource.data.clientName is string && request.resource.data.clientName.size() > 0
+        && request.resource.data.unitId is string && request.resource.data.unitId.size() > 0
+        && request.resource.data.unitName is string && request.resource.data.unitName.size() > 0
+        && request.resource.data.serviceDate is string
+        && request.resource.data.serviceDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.status == 'open'
+        && request.resource.data.revision == 1
+        && request.resource.data.scope in ['primary', 'complementary']
+        && request.resource.data.thermoHygrometerId is string && request.resource.data.thermoHygrometerId.size() > 0
+        && request.resource.data.thermoHygrometerTag is string && request.resource.data.thermoHygrometerTag.size() > 0
+        && request.resource.data.thermoHygrometerCertificate is string && request.resource.data.thermoHygrometerCertificate.size() > 0
+        && request.resource.data.thermoHygrometerExpirationDate is string
+        && request.resource.data.thermoHygrometerExpirationDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.thermoHygrometerExpirationDate >= request.resource.data.serviceDate
+        && request.resource.data.createdByUid == request.auth.uid
+        && isValidRacMeasurement(request.resource.data.initialMeasurement);
+
+      // Atualização direta no navegador é permitida EXCLUSIVAMENTE enquanto o RAC estiver 'open'
+      // (medição complementar, fechamento com medição final das 14:00 ou cancelamento).
+      // Após 'completed' ou 'cancelled', o registro torna-se imutável no cliente; qualquer
+      // correção administrativa exige rota autenticada no servidor (Admin SDK) + reconfirmação de senha + auditoria.
+      allow update: if (hasEditModule('calibration') || hasEditModule('field_service'))
+        && archiveFieldsUntouched()
+        && resource.data.status == 'open'
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.racCode == resource.data.racCode
+        && request.resource.data.clientId == resource.data.clientId
+        && request.resource.data.unitId == resource.data.unitId
+        && request.resource.data.serviceDate == resource.data.serviceDate
+        && request.resource.data.scope == resource.data.scope
+        && request.resource.data.revision == resource.data.revision
+        && request.resource.data.createdByUid == resource.data.createdByUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.initialMeasurement == resource.data.initialMeasurement
+        && request.resource.data.thermoHygrometerId == resource.data.thermoHygrometerId
+        && request.resource.data.thermoHygrometerCertificate == resource.data.thermoHygrometerCertificate
+        && (
+          // 1) Adição de medição complementar mantendo status 'open'
+          (
+            request.resource.data.status == 'open'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'additionalMeasurements',
+              'temperatureMinC',
+              'temperatureMaxC',
+              'humidityMinPct',
+              'humidityMaxPct',
+              'observations',
+              'updatedAt',
+              'updatedByUid',
+              'updatedByName'
+            ])
+          ) ||
+          // 2) Fechamento do RAC ('open' -> 'completed') com medição final válida e médias calculadas
+          (
+            request.resource.data.status == 'completed'
+            && isValidRacMeasurement(request.resource.data.finalMeasurement)
+            && request.resource.data.averageTemperatureC is number
+            && request.resource.data.averageRelativeHumidityPct is number
+            && request.resource.data.averageRelativeHumidityPct >= 0
+            && request.resource.data.averageRelativeHumidityPct <= 100
+            && request.resource.data.checks is map
+            && request.resource.data.closedAt is string
+            && request.resource.data.closedByUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status',
+              'periodEnd',
+              'finalMeasurement',
+              'averageTemperatureC',
+              'averageRelativeHumidityPct',
+              'temperatureMinC',
+              'temperatureMaxC',
+              'humidityMinPct',
+              'humidityMaxPct',
+              'checks',
+              'representativeForAllCalibrationsInPeriod',
+              'environmentalEvaluationStatus',
+              'environmentalEvaluationNotes',
+              'observations',
+              'closedAt',
+              'closedByUid',
+              'closedByName',
+              'updatedAt',
+              'updatedByUid',
+              'updatedByName'
+            ])
+          ) ||
+          // 3) Cancelamento de RAC aberto ('open' -> 'cancelled') com justificativa
+          (
+            request.resource.data.status == 'cancelled'
+            && request.resource.data.cancellationReason is string
+            && request.resource.data.cancellationReason.size() >= 5
+            && request.resource.data.cancelledByUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status',
+              'environmentalEvaluationStatus',
+              'environmentalEvaluationNotes',
+              'cancellationReason',
+              'cancelledAt',
+              'cancelledByUid',
+              'cancelledByName',
+              'updatedAt',
+              'updatedByUid',
+              'updatedByName'
+            ])
+          )
+        );
+
+      // Exclusão física é expressamente proibida para rastreabilidade ISO/IEC 17025.
+      allow delete: if false;
     }
     match /boxLabelSheets/{sheetId} {
       // Controle operacional das folhas Pimaco A4363 utilizadas pela Recepção.

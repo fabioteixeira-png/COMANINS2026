@@ -11,7 +11,9 @@
         "email": { "type": "string" },
         "phone": { "type": "string" },
         "city": { "type": "string" },
-        "password": { "type": "string" }
+        "password": { "type": "string" },
+        "isFieldService": { "type": "boolean" },
+        "operationalUnits": { "type": "array" }
       },
       "required": ["name", "cnpj"]
     },
@@ -50,7 +52,15 @@
         "registrationEvidenceType": { "type": "string", "enum": ["photo", "field_sheet"] },
         "registrationEvidenceSource": { "type": "string" },
         "complementaryFieldPhoto": { "type": "string" },
-        "complementaryFieldPhotoPath": { "type": "string" }
+        "complementaryFieldPhotoPath": { "type": "string" },
+        "operationalUnitId": { "type": "string" },
+        "operationalUnitName": { "type": "string" },
+        "fieldServicePeriodStart": { "type": "string" },
+        "fieldServicePeriodEnd": { "type": "string" },
+        "fieldEnvironmentalRecordId": { "type": "string" },
+        "fieldEnvironmentalRecordRevision": { "type": "number" },
+        "fieldEnvironmentalSnapshot": { "type": "object" },
+        "fieldEnvironmentalUncertaintyMemory": { "type": "object" }
       },
       "required": ["tag", "clientId", "status"]
     },
@@ -106,7 +116,15 @@
         "environmentalConditionReviewedBy": { "type": "string" },
         "environmentalConditionReviewedAt": { "type": "string" },
         "registrationEvidenceType": { "type": "string", "enum": ["photo", "field_sheet"] },
-        "registrationEvidenceSource": { "type": "string" }
+        "registrationEvidenceSource": { "type": "string" },
+        "operationalUnitId": { "type": "string" },
+        "operationalUnitName": { "type": "string" },
+        "fieldServicePeriodStart": { "type": "string" },
+        "fieldServicePeriodEnd": { "type": "string" },
+        "fieldEnvironmentalRecordId": { "type": "string" },
+        "fieldEnvironmentalRecordRevision": { "type": "number" },
+        "fieldEnvironmentalSnapshot": { "type": "object" },
+        "fieldEnvironmentalUncertaintyMemory": { "type": "object" }
       },
       "required": ["instrumentId", "date"]
     },
@@ -130,6 +148,50 @@
         "previousReportSnapshot": { "type": "object" }
       },
       "required": ["reportId", "instrumentId", "revision", "reason"]
+    },
+    "fieldEnvironmentalRecords": {
+      "title": "Registros Ambientais de Campo (RAC)",
+      "description": "Monitoramento ambiental diário em campo por cliente, unidade operacional e data efetiva de serviço (ABNT NBR ISO/IEC 17025:2017 / PR-MET-BRK-003)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "racCode": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "unitId": { "type": "string" },
+        "unitName": { "type": "string" },
+        "serviceDate": { "type": "string" },
+        "timezone": { "type": "string" },
+        "scope": { "type": "string", "enum": ["primary", "complementary"] },
+        "periodStart": { "type": "string" },
+        "periodEnd": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "completed", "cancelled"] },
+        "revision": { "type": "number" },
+        "thermoHygrometerId": { "type": "string" },
+        "thermoHygrometerTag": { "type": "string" },
+        "thermoHygrometerCertificate": { "type": "string" },
+        "thermoHygrometerExpirationDate": { "type": "string" },
+        "responsibleTechnicianUid": { "type": "string" },
+        "responsibleTechnicianName": { "type": "string" },
+        "initialMeasurement": { "type": "object" },
+        "finalMeasurement": { "type": "object" },
+        "additionalMeasurements": { "type": "array" },
+        "averageTemperatureC": { "type": "number" },
+        "averageRelativeHumidityPct": { "type": "number" },
+        "temperatureMinC": { "type": "number" },
+        "temperatureMaxC": { "type": "number" },
+        "humidityMinPct": { "type": "number" },
+        "humidityMaxPct": { "type": "number" },
+        "checks": { "type": "object" },
+        "representativeForAllCalibrationsInPeriod": { "type": "boolean" },
+        "environmentalEvaluationStatus": { "type": "string", "enum": ["pending_closure", "approved_field", "requires_technical_review", "cancelled"] },
+        "environmentalEvaluationNotes": { "type": "string" },
+        "revisionHistory": { "type": "array" },
+        "createdAt": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "racCode", "clientId", "unitId", "serviceDate", "status", "thermoHygrometerId", "initialMeasurement"]
     },
     "referenceStandards": {
       "title": "Padrões de Referência RBC",
@@ -162,7 +224,16 @@
         "metrologicalProfiles": { "type": "array" },
         "identificationVerified": { "type": "boolean" },
         "identificationSource": { "type": "string" },
-        "expirationDateSource": { "type": "string" }
+        "expirationDateSource": { "type": "string" },
+        "isThermoHygrometer": { "type": "boolean" },
+        "calibratedForTemperature": { "type": "boolean" },
+        "calibratedForHumidity": { "type": "boolean" },
+        "referenceTemperatureMin": { "type": "number" },
+        "referenceTemperatureMax": { "type": "number" },
+        "operatingTemperatureMin": { "type": "number" },
+        "operatingTemperatureMax": { "type": "number" },
+        "thermalCoefficientPerC": { "type": "number" },
+        "thermalCoefficientVerified": { "type": "boolean" }
       },
       "required": ["certificateNumber", "instrumentType", "expirationDate", "rbcLab"]
     },

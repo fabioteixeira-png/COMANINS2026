@@ -23,7 +23,7 @@ import {
   QueryDocumentSnapshot
 , runTransaction, writeBatch } from "firebase/firestore";
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Client, Instrument, InstrumentType, InstrumentTechnology, StandardMetrologicalProfile, TRANSMITTER_GUM_ALGORITHM_VERSION, buildDefaultCalibrationMethodDescription, resolveInstrumentTechnology, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan, CALIBRATION_LOCATION_FIELD, CALIBRATION_LOCATION_LABORATORY, EnvironmentalConditionStatus, RegistrationEvidenceType, evaluateEnvironmentalCompliance, isFieldCalibrationModality, parseOptionalFiniteNumber, evaluateTransmitterCalibrationCurve } from '../types';
+import { Client, ClientOperationalUnit, Instrument, InstrumentType, InstrumentTechnology, StandardMetrologicalProfile, TRANSMITTER_GUM_ALGORITHM_VERSION, buildDefaultCalibrationMethodDescription, resolveInstrumentTechnology, CalibrationReport, CalibrationAuditLog, ContactMessage, DropdownOptions, EmployeeBirthday, Training, EmployeeTrainingRecord, InventoryItem, InventoryTransaction, ReferenceStandard, CalibrationStandardValidation, MedicalExam, ExamTypeItem, Payslip, RncReport, AccessAuditLog, HealthProgramDocument, RentalService, RentalAsset, RentalContract, RentalInvoice, RentalMovement, RentalSettings, getManovacuometroVacuumDivisor, getManovacuometroEffectiveSpan, CALIBRATION_LOCATION_FIELD, CALIBRATION_LOCATION_LABORATORY, EnvironmentalConditionStatus, RegistrationEvidenceType, evaluateEnvironmentalCompliance, isFieldCalibrationModality, parseOptionalFiniteNumber, evaluateTransmitterCalibrationCurve, FieldEnvironmentalRecord, FieldEnvironmentalMeasurement, FieldEnvironmentalChecks, FieldEnvironmentalSnapshot, FieldEnvironmentalUncertaintyMemory, FieldEnvironmentalRecordScope, RAC_TIMEZONE_DEFAULT, RAC_DEFAULT_INITIAL_TIME, RAC_DEFAULT_FINAL_TIME, normalizeOperationalUnitId, normalizeDateIsoOnly, validateThermoHygrometerForRac, validateFieldEnvironmentalMeasurement, computeFieldEnvironmentalAverages, evaluateFieldEnvironmentalRecordConditions, buildFieldEnvironmentalSnapshot, matchFieldEnvironmentalRecordForCalibration, EMPTY_FIELD_ENVIRONMENTAL_CHECKS } from '../types';
 import { generateAuthKey } from '../utils/authKey';
 import { trackFirebaseOp } from './firebaseTelemetry';
 import { readPortalFastCache, writePortalFastCache, DEFAULT_FAST_CACHE_MAX_AGE_MS } from './portalFastCache';
@@ -1711,6 +1711,16 @@ export async function saveCalibrationDoc(data: {
   calibrationProcedureRevision?: string;
   manufacturerAccuracyClass?: string;
   standardCorrectionAppliedInMeasurement?: boolean;
+  operationalUnitId?: string;
+  operationalUnitName?: string;
+  fieldServicePeriodStart?: string;
+  fieldServicePeriodEnd?: string;
+  fieldEnvironmentalRecordId?: string;
+  fieldEnvironmentalRecordRevision?: number;
+  fieldEnvironmentalSnapshot?: FieldEnvironmentalSnapshot;
+  fieldEnvironmentalUncertaintyMemory?: FieldEnvironmentalUncertaintyMemory;
+  matchedFieldRac?: FieldEnvironmentalRecord | null;
+  allowFieldPendingRacSave?: boolean;
 }, activeInst: Instrument): Promise<{ report: CalibrationReport; instrument: Instrument }> {
   let maxError = 0;
   let maxHysteresis = 0;
@@ -1726,6 +1736,8 @@ export async function saveCalibrationDoc(data: {
   let resolvedUncertaintyBudgetBlockReason: string | undefined = undefined;
   let resolvedUsedPressureProfileSnapshot: StandardMetrologicalProfile | undefined = undefined;
   let resolvedUsedElectricalProfileSnapshot: StandardMetrologicalProfile | undefined = undefined;
+  let resolvedFieldEnvironmentalUncertaintyMemory: FieldEnvironmentalUncertaintyMemory | undefined =
+    data.fieldEnvironmentalUncertaintyMemory;
 
   const administrativeReplacement = activeInst.adminCalibrationReplacementPending === true;
   if (administrativeReplacement) {
@@ -1961,6 +1973,13 @@ export async function saveCalibrationDoc(data: {
       selectedElectricalProfileId: data.selectedElectricalProfileId,
       standardCorrectionAppliedInMeasurement: data.standardCorrectionAppliedInMeasurement === true,
       allowLegacy4To1Fallback: false,
+      fieldEnvironmentalContext: isFieldCalibrationModality(data.calibrationLocation)
+        ? {
+            isFieldCalibration: true,
+            rac: data.matchedFieldRac || null,
+            snapshot: data.fieldEnvironmentalSnapshot || null,
+          }
+        : undefined,
     });
     if (data.approved !== false && !txEval.allRequiredReadingsFilled) {
       throw new Error(
@@ -1989,6 +2008,9 @@ export async function saveCalibrationDoc(data: {
     resolvedUncertaintyBudgetBlockReason = txEval.missingStandardUncertaintyWarning;
     resolvedUsedPressureProfileSnapshot = txEval.selectedPressureProfile || undefined;
     resolvedUsedElectricalProfileSnapshot = txEval.selectedElectricalProfile || undefined;
+    if (txEval.fieldEnvironmentalUncertaintyMemory) {
+      resolvedFieldEnvironmentalUncertaintyMemory = txEval.fieldEnvironmentalUncertaintyMemory;
+    }
     if (txEval.maxExpandedUncertainty > 0) {
       data.maxExpandedUncertainty = txEval.maxExpandedUncertainty;
       data.expandedUncertaintyPct = txEval.maxExpandedUncertaintyPercentSpan;
@@ -2126,30 +2148,86 @@ export async function saveCalibrationDoc(data: {
     : CALIBRATION_LOCATION_LABORATORY;
   const isFieldModality = effectiveCalibrationLocation === CALIBRATION_LOCATION_FIELD;
 
+  const resolvedUnitName = isFieldModality
+    ? String(data.operationalUnitName || activeInst.operationalUnitName || '').trim() || undefined
+    : undefined;
+  const resolvedUnitId = isFieldModality
+    ? normalizeOperationalUnitId(data.operationalUnitId || activeInst.operationalUnitId || resolvedUnitName) || undefined
+    : undefined;
+  const resolvedPeriodStart = isFieldModality
+    ? String(data.fieldServicePeriodStart || activeInst.fieldServicePeriodStart || RAC_DEFAULT_INITIAL_TIME).trim()
+    : undefined;
+  const resolvedPeriodEnd = isFieldModality
+    ? String(data.fieldServicePeriodEnd || activeInst.fieldServicePeriodEnd || RAC_DEFAULT_FINAL_TIME).trim()
+    : undefined;
+
+  const resolvedFieldSnapshot: FieldEnvironmentalSnapshot | undefined = isFieldModality
+    ? data.fieldEnvironmentalSnapshot ||
+      (data.matchedFieldRac && data.matchedFieldRac.status === 'completed'
+        ? buildFieldEnvironmentalSnapshot(data.matchedFieldRac) || undefined
+        : undefined)
+    : undefined;
+  const resolvedFieldRacId = isFieldModality
+    ? resolvedFieldSnapshot?.racId || data.matchedFieldRac?.id || data.fieldEnvironmentalRecordId || undefined
+    : undefined;
+  const resolvedFieldRacRevision = isFieldModality
+    ? resolvedFieldSnapshot?.revision || data.matchedFieldRac?.revision || data.fieldEnvironmentalRecordRevision || undefined
+    : undefined;
+
+  const effectiveTempInput = isFieldModality && resolvedFieldSnapshot
+    ? resolvedFieldSnapshot.averageTemperatureC
+    : data.temperature;
+  const effectiveHumInput = isFieldModality && resolvedFieldSnapshot
+    ? resolvedFieldSnapshot.averageRelativeHumidityPct
+    : data.humidity;
+
+  // Em campo: permite salvar leituras metrológicas enquanto o RAC está aberto/pendente de fechamento das 14:00,
+  // mantendo a emissão do certificado bloqueada até a conclusão/validação do RAC.
+  // No Laboratório Permanente: preservação integral do bloqueio estrito 15–25 ºC e 30–70% UR.
+  const isFieldAwaitingRacClosure =
+    isFieldModality &&
+    data.environmentalConditionStatus !== 'not_required' &&
+    !resolvedFieldSnapshot &&
+    (data.allowFieldPendingRacSave === true || data.environmentalConditionStatus === 'pending_review');
+
   const envCompliance = evaluateEnvironmentalCompliance({
     calibrationLocation: effectiveCalibrationLocation,
-    temperature: data.temperature,
-    humidity: data.humidity,
-    environmentalConditionStatus: isFieldModality ? data.environmentalConditionStatus : 'measured',
+    temperature: effectiveTempInput,
+    humidity: effectiveHumInput,
+    environmentalConditionStatus: isFieldModality
+      ? isFieldAwaitingRacClosure
+        ? 'pending_review'
+        : resolvedFieldSnapshot
+          ? 'measured'
+          : data.environmentalConditionStatus
+      : 'measured',
     environmentalConditionJustification: isFieldModality
       ? data.environmentalConditionJustification
       : undefined,
   });
 
-  if (data.approved !== false && !envCompliance.valid) {
+  if (data.approved !== false && !isFieldAwaitingRacClosure && !envCompliance.valid) {
     throw new Error(
       envCompliance.errorMessage ||
         'As condições ambientais informadas não atendem aos requisitos do procedimento de calibração.',
     );
   }
 
-  const parsedTemperature = parseOptionalFiniteNumber(data.temperature);
-  const parsedHumidity = parseOptionalFiniteNumber(data.humidity);
+  const parsedTemperature = parseOptionalFiniteNumber(effectiveTempInput);
+  const parsedHumidity = parseOptionalFiniteNumber(effectiveHumInput);
   const resolvedEnvironmentalStatus: EnvironmentalConditionStatus = isFieldModality
-    ? data.environmentalConditionStatus ||
-      (parsedTemperature !== undefined || parsedHumidity !== undefined
-        ? 'measured'
-        : 'not_required')
+    ? data.environmentalConditionStatus === 'not_required'
+      ? 'not_required'
+      : isFieldAwaitingRacClosure
+        ? 'pending_review'
+        : resolvedFieldSnapshot
+          ? resolvedFieldSnapshot.environmentalEvaluationStatus === 'requires_technical_review'
+            ? 'pending_review'
+            : 'measured'
+          : data.environmentalConditionStatus ||
+            (parsedTemperature !== undefined || parsedHumidity !== undefined
+              ? 'measured'
+              : 'pending_review')
     : 'measured';
   const resolvedEnvironmentalJustification =
     isFieldModality && resolvedEnvironmentalStatus === 'not_required'
@@ -2318,6 +2396,16 @@ export async function saveCalibrationDoc(data: {
     isCustomCalibrationRange: data.isCustomCalibrationRange === true ? true : undefined,
     calibrationLocation: effectiveCalibrationLocation,
     calibrationProcedure: data.calibrationProcedure || undefined,
+    operationalUnitId: resolvedUnitId,
+    operationalUnitName: resolvedUnitName,
+    fieldServicePeriodStart: resolvedPeriodStart,
+    fieldServicePeriodEnd: resolvedPeriodEnd,
+    fieldEnvironmentalRecordId: resolvedFieldRacId,
+    fieldEnvironmentalRecordRevision: resolvedFieldRacRevision,
+    fieldEnvironmentalSnapshot: resolvedFieldSnapshot,
+    fieldEnvironmentalUncertaintyMemory: isFieldModality
+      ? resolvedFieldEnvironmentalUncertaintyMemory
+      : undefined,
   };
 
   const nextCal = new Date(`${calibrationDate}T12:00:00.000Z`);
@@ -2362,7 +2450,17 @@ export async function saveCalibrationDoc(data: {
     ...(report.calibrationRange !== undefined ? { calibrationRange: report.calibrationRange } : {}),
     ...(report.isCustomCalibrationRange !== undefined ? { isCustomCalibrationRange: report.isCustomCalibrationRange } : {}),
     ...(report.calibrationLocation ? { calibrationLocation: report.calibrationLocation } : {}),
-    ...(report.calibrationProcedure ? { calibrationProcedure: report.calibrationProcedure } : {})
+    ...(report.calibrationProcedure ? { calibrationProcedure: report.calibrationProcedure } : {}),
+    ...(resolvedUnitId ? { operationalUnitId: resolvedUnitId } : {}),
+    ...(resolvedUnitName ? { operationalUnitName: resolvedUnitName } : {}),
+    ...(resolvedPeriodStart ? { fieldServicePeriodStart: resolvedPeriodStart } : {}),
+    ...(resolvedPeriodEnd ? { fieldServicePeriodEnd: resolvedPeriodEnd } : {}),
+    ...(resolvedFieldRacId ? { fieldEnvironmentalRecordId: resolvedFieldRacId } : {}),
+    ...(resolvedFieldRacRevision !== undefined ? { fieldEnvironmentalRecordRevision: resolvedFieldRacRevision } : {}),
+    ...(resolvedFieldSnapshot ? { fieldEnvironmentalSnapshot: resolvedFieldSnapshot } : {}),
+    ...(isFieldModality && resolvedFieldEnvironmentalUncertaintyMemory
+      ? { fieldEnvironmentalUncertaintyMemory: resolvedFieldEnvironmentalUncertaintyMemory }
+      : {}),
   };
   if (parsedTemperature === undefined) {
     delete updatedInst.temperature;
@@ -2411,6 +2509,16 @@ export async function saveCalibrationDoc(data: {
     isCustomCalibrationRange: report.isCustomCalibrationRange,
     calibrationLocation: report.calibrationLocation,
     calibrationProcedure: report.calibrationProcedure,
+    operationalUnitId: resolvedUnitId,
+    operationalUnitName: resolvedUnitName,
+    fieldServicePeriodStart: resolvedPeriodStart,
+    fieldServicePeriodEnd: resolvedPeriodEnd,
+    fieldEnvironmentalRecordId: resolvedFieldRacId,
+    fieldEnvironmentalRecordRevision: resolvedFieldRacRevision,
+    fieldEnvironmentalSnapshot: resolvedFieldSnapshot,
+    fieldEnvironmentalUncertaintyMemory: isFieldModality
+      ? resolvedFieldEnvironmentalUncertaintyMemory
+      : undefined,
     updatedAt: new Date().toISOString(),
   });
   const cacheableInstrumentUpdates = { ...instrumentUpdates };
@@ -6474,3 +6582,523 @@ export async function uploadRentalAttachment(rentalId: string, file: File): Prom
   await uploadBytes(storageRef, file, { contentType: file.type || 'application/octet-stream' });
   return await getDownloadURL(storageRef);
 }
+
+// ============================================================================
+// REGISTRO AMBIENTAL DE CAMPO (RAC) — FIRESTORE CRUD & SINCRONIZAÇÃO
+// ============================================================================
+
+export async function syncFieldEnvironmentalRecords(
+  callback: (records: FieldEnvironmentalRecord[]) => void,
+) {
+  const shared = createSharedSync<FieldEnvironmentalRecord[]>(
+    'fieldEnvironmentalRecords',
+    'fieldEnvironmentalRecords',
+    [],
+    (onData, onError) => {
+      const q = query(collection(db, 'fieldEnvironmentalRecords'), limit(500));
+      return onSnapshot(
+        q,
+        (snapshot) => {
+          const items = snapshot.docs
+            .map((d) => ({ ...d.data(), id: d.id } as FieldEnvironmentalRecord))
+            .filter((item: any) => item.isDeleted !== true)
+            .sort((a, b) => {
+              const dateCmp = String(b.serviceDate || '').localeCompare(String(a.serviceDate || ''));
+              if (dateCmp !== 0) return dateCmp;
+              return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+            });
+          onData(items, !snapshot.metadata.fromCache);
+        },
+        onError,
+      );
+    },
+    { persistCache: true, cacheBackend: 'indexedDB', userScopedCache: true },
+  );
+  return shared(callback);
+}
+
+export async function createFieldEnvironmentalRecordDoc(payload: {
+  client: Client;
+  unitId: string;
+  unitName: string;
+  serviceDate: string;
+  scope: FieldEnvironmentalRecordScope;
+  periodStart: string;
+  periodEnd: string;
+  thermoHygrometer: ReferenceStandard;
+  initialTime: string;
+  initialTemperatureC: number | string;
+  initialHumidityPct: number | string;
+  locationNote?: string;
+  observations?: string;
+  existingRecords: FieldEnvironmentalRecord[];
+  actorName: string;
+}): Promise<FieldEnvironmentalRecord> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sessão expirada. Faça login novamente.');
+
+  const svcIso = normalizeDateIsoOnly(payload.serviceDate);
+  if (!svcIso) throw new Error('Informe a data efetiva do serviço em campo (AAAA-MM-DD).');
+
+  const unitName = String(payload.unitName || '').trim();
+  const unitId = normalizeOperationalUnitId(payload.unitId || unitName);
+  if (!payload.client?.id || !unitId || !unitName) {
+    throw new Error('Selecione o cliente e a unidade operacional pertencente a este cliente.');
+  }
+
+  const thValidation = validateThermoHygrometerForRac(payload.thermoHygrometer, svcIso);
+  if (!thValidation.valid) {
+    throw new Error(thValidation.issues.join(' '));
+  }
+
+  const measValidation = validateFieldEnvironmentalMeasurement({
+    time: payload.initialTime || RAC_DEFAULT_INITIAL_TIME,
+    temperatureC: payload.initialTemperatureC,
+    relativeHumidityPct: payload.initialHumidityPct,
+  });
+  if (!measValidation.valid || measValidation.temperatureC === undefined || measValidation.relativeHumidityPct === undefined) {
+    throw new Error(measValidation.error || 'Medição inicial inválida.');
+  }
+
+  const sameSlotActive = (payload.existingRecords || []).filter(
+    (r) =>
+      r &&
+      !r.isDeleted &&
+      r.status !== 'cancelled' &&
+      r.clientId === payload.client.id &&
+      normalizeOperationalUnitId(r.unitId || r.unitName) === unitId &&
+      normalizeDateIsoOnly(r.serviceDate) === svcIso,
+  );
+
+  if (payload.scope === 'primary' && sameSlotActive.some((r) => r.scope === 'primary')) {
+    throw new Error(
+      `Já existe um RAC principal ativo para ${payload.client.name} — ${unitName} em ${svcIso}. Utilize o RAC existente ou selecione o escopo "RAC Complementar" caso haja novo turno ou mudança relevante de condição.`,
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const dateCompact = svcIso.replace(/-/g, '');
+  const seqSuffix = String((payload.existingRecords || []).filter((r) => normalizeDateIsoOnly(r.serviceDate) === svcIso).length + 1).padStart(3, '0');
+  const randomSuffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const id = `rac_${dateCompact}_${Date.now()}_${randomSuffix}`;
+  const racCode = `RAC-${dateCompact}-${seqSuffix}`;
+
+  const initialMeasurement: FieldEnvironmentalMeasurement = {
+    time: measValidation.time || RAC_DEFAULT_INITIAL_TIME,
+    recordedAt: nowIso,
+    temperatureC: measValidation.temperatureC,
+    relativeHumidityPct: measValidation.relativeHumidityPct,
+    ...(String(payload.locationNote || '').trim()
+      ? { locationNote: String(payload.locationNote).trim().slice(0, 300) }
+      : {}),
+    recordedByUid: user.uid,
+    recordedByName: payload.actorName || user.displayName || user.email || 'Colaborador',
+  };
+
+  const docData: FieldEnvironmentalRecord = stripUndefinedDeep({
+    id,
+    racCode,
+    clientId: payload.client.id,
+    clientName: payload.client.name,
+    unitId,
+    unitName,
+    serviceDate: svcIso,
+    timezone: RAC_TIMEZONE_DEFAULT,
+    scope: payload.scope || 'primary',
+    periodStart: payload.periodStart || initialMeasurement.time || RAC_DEFAULT_INITIAL_TIME,
+    periodEnd: payload.periodEnd || RAC_DEFAULT_FINAL_TIME,
+    status: 'open',
+    revision: 1,
+    thermoHygrometerId: payload.thermoHygrometer.id,
+    thermoHygrometerTag: String(payload.thermoHygrometer.identification || '').trim(),
+    thermoHygrometerModel: payload.thermoHygrometer.model || undefined,
+    thermoHygrometerSerialNumber: payload.thermoHygrometer.serialNumber || undefined,
+    thermoHygrometerCertificate: String(payload.thermoHygrometer.certificateNumber || '').trim(),
+    thermoHygrometerExpirationDate: normalizeDateIsoOnly(payload.thermoHygrometer.expirationDate),
+    thermoHygrometerCalibrationLab: payload.thermoHygrometer.rbcLab || undefined,
+    thermoHygrometerResolutionTemperature: payload.thermoHygrometer.resolutionTemperature,
+    thermoHygrometerResolutionHumidity: payload.thermoHygrometer.resolutionHumidity,
+    thermoHygrometerUncertaintyTemperature: payload.thermoHygrometer.expandedUncertaintyTemperature,
+    thermoHygrometerUncertaintyHumidity: payload.thermoHygrometer.expandedUncertaintyHumidity,
+    responsibleTechnicianUid: user.uid,
+    responsibleTechnicianName: payload.actorName || user.displayName || user.email || 'Colaborador',
+    initialMeasurement,
+    finalMeasurement: null,
+    additionalMeasurements: [],
+    averageTemperatureC: null,
+    averageRelativeHumidityPct: null,
+    temperatureMinC: initialMeasurement.temperatureC,
+    temperatureMaxC: initialMeasurement.temperatureC,
+    humidityMinPct: initialMeasurement.relativeHumidityPct,
+    humidityMaxPct: initialMeasurement.relativeHumidityPct,
+    checks: { ...EMPTY_FIELD_ENVIRONMENTAL_CHECKS },
+    representativeForAllCalibrationsInPeriod: false,
+    environmentalEvaluationStatus: 'pending_closure',
+    environmentalEvaluationNotes: 'RAC aberto com medição inicial registrada. Aguardando medição final (ex.: 14:00) para conclusão.',
+    observations: String(payload.observations || '').trim().slice(0, 1000) || undefined,
+    createdAt: nowIso,
+    createdByUid: user.uid,
+    createdByName: payload.actorName || user.displayName || user.email || 'Colaborador',
+    updatedAt: nowIso,
+    updatedByUid: user.uid,
+    updatedByName: payload.actorName || user.displayName || user.email || 'Colaborador',
+    revisionHistory: [],
+  }) as FieldEnvironmentalRecord;
+
+  await setDoc(doc(db, 'fieldEnvironmentalRecords', id), docData);
+  return docData;
+}
+
+export async function addComplementaryRacMeasurementDoc(
+  rac: FieldEnvironmentalRecord,
+  input: {
+    time: string;
+    temperatureC: number | string;
+    relativeHumidityPct: number | string;
+    locationNote?: string;
+    actorName: string;
+  },
+): Promise<FieldEnvironmentalRecord> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sessão expirada. Faça login novamente.');
+  if (rac.status !== 'open') {
+    throw new Error('Somente RACs em aberto aceitam novas medições complementares diretas. Para RACs concluídos utilize a Correção Administrativa.');
+  }
+  const measValidation = validateFieldEnvironmentalMeasurement({
+    time: input.time,
+    temperatureC: input.temperatureC,
+    relativeHumidityPct: input.relativeHumidityPct,
+  });
+  if (!measValidation.valid || measValidation.temperatureC === undefined || measValidation.relativeHumidityPct === undefined) {
+    throw new Error(measValidation.error || 'Medição complementar inválida.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextEntry: FieldEnvironmentalMeasurement = stripUndefinedDeep({
+    time: measValidation.time!,
+    recordedAt: nowIso,
+    temperatureC: measValidation.temperatureC,
+    relativeHumidityPct: measValidation.relativeHumidityPct,
+    locationNote: String(input.locationNote || '').trim().slice(0, 300) || undefined,
+    recordedByUid: user.uid,
+    recordedByName: input.actorName || user.displayName || user.email || 'Colaborador',
+  }) as FieldEnvironmentalMeasurement;
+
+  const updatedAdditional = [...(Array.isArray(rac.additionalMeasurements) ? rac.additionalMeasurements : []), nextEntry];
+  const allTemps = [rac.initialMeasurement.temperatureC, ...updatedAdditional.map((m) => m.temperatureC)];
+  const allHums = [rac.initialMeasurement.relativeHumidityPct, ...updatedAdditional.map((m) => m.relativeHumidityPct)];
+
+  const patch = {
+    additionalMeasurements: updatedAdditional,
+    temperatureMinC: Math.min(...allTemps),
+    temperatureMaxC: Math.max(...allTemps),
+    humidityMinPct: Math.min(...allHums),
+    humidityMaxPct: Math.max(...allHums),
+    updatedAt: nowIso,
+    updatedByUid: user.uid,
+    updatedByName: input.actorName || user.displayName || user.email || 'Colaborador',
+  };
+
+  await updateDoc(doc(db, 'fieldEnvironmentalRecords', rac.id), patch);
+  return { ...rac, ...patch };
+}
+
+export async function applyCompletedRacToUnissuedReportsDoc(
+  rac: FieldEnvironmentalRecord,
+  reports: CalibrationReport[],
+  instruments: Instrument[],
+): Promise<{ updatedReportIds: string[]; skippedIssuedCerts: string[] }> {
+  if (rac.status !== 'completed') {
+    return { updatedReportIds: [], skippedIssuedCerts: [] };
+  }
+  const snapshot = buildFieldEnvironmentalSnapshot(rac);
+  if (!snapshot) return { updatedReportIds: [], skippedIssuedCerts: [] };
+
+  const updatedReportIds: string[] = [];
+  const skippedIssuedCerts: string[] = [];
+  const nowIso = new Date().toISOString();
+
+  for (const rep of reports || []) {
+    if (!rep || rep.isDeleted) continue;
+    const inst = (instruments || []).find((i) => i.id === rep.instrumentId && !i.isDeleted) || null;
+    if (!inst) continue;
+    if (!isFieldCalibrationModality(rep.calibrationLocation || inst.calibrationLocation)) continue;
+    if (rep.environmentalConditionStatus === 'not_required') continue;
+
+    const repClientId = rep.clientId || inst.clientId;
+    const repUnitId = normalizeOperationalUnitId(
+      rep.operationalUnitId || rep.operationalUnitName || inst.operationalUnitId || inst.operationalUnitName,
+    );
+    const repDate = normalizeDateIsoOnly(rep.date || inst.lastCalibrationDate);
+    if (
+      repClientId !== rac.clientId ||
+      repUnitId !== normalizeOperationalUnitId(rac.unitId || rac.unitName) ||
+      repDate !== normalizeDateIsoOnly(rac.serviceDate)
+    ) {
+      continue;
+    }
+
+    // Certificados já emitidos NUNCA são sobrescritos silenciosamente!
+    if (rep.certificateIssuedAt) {
+      skippedIssuedCerts.push(rep.certNumber || inst.certificateNumber || rep.id);
+      continue;
+    }
+
+    const match = matchFieldEnvironmentalRecordForCalibration({
+      instrument: inst,
+      report: rep,
+      fieldEnvironmentalRecords: [rac],
+    });
+    if (match.status !== 'rac_completed' && match.status !== 'rac_pending_review' && match.status !== 'rac_not_representative') {
+      continue;
+    }
+
+    const nextEnvStatus: EnvironmentalConditionStatus =
+      snapshot.environmentalEvaluationStatus === 'approved_field' ? 'measured' : 'pending_review';
+
+    try {
+      await updateDoc(
+        doc(db, 'calibrationReports', rep.id),
+        stripUndefinedDeep({
+          fieldEnvironmentalRecordId: rac.id,
+          fieldEnvironmentalRecordRevision: rac.revision || 1,
+          fieldEnvironmentalSnapshot: snapshot,
+          temperature: snapshot.averageTemperatureC,
+          humidity: snapshot.averageRelativeHumidityPct,
+          environmentalConditionStatus: nextEnvStatus,
+          operationalUnitId: rac.unitId,
+          operationalUnitName: rac.unitName,
+          updatedAt: nowIso,
+        }),
+      );
+      updatedReportIds.push(rep.id);
+    } catch (err) {
+      console.warn(`Não foi possível sincronizar o RAC ${rac.racCode} no relatório ${rep.id}:`, err);
+    }
+  }
+
+  return { updatedReportIds, skippedIssuedCerts };
+}
+
+export async function completeFieldEnvironmentalRecordDoc(
+  rac: FieldEnvironmentalRecord,
+  payload: {
+    finalTime: string;
+    finalTemperatureC: number | string;
+    finalHumidityPct: number | string;
+    periodEnd?: string;
+    locationNote?: string;
+    checks: FieldEnvironmentalChecks;
+    observations?: string;
+    actorName: string;
+    reports?: CalibrationReport[];
+    instruments?: Instrument[];
+  },
+): Promise<{
+  record: FieldEnvironmentalRecord;
+  syncedUnissuedReportIds: string[];
+  skippedIssuedCerts: string[];
+}> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sessão expirada. Faça login novamente.');
+  if (rac.status !== 'open') {
+    throw new Error('Este RAC não está aberto e não pode ser fechado novamente.');
+  }
+
+  const measValidation = validateFieldEnvironmentalMeasurement({
+    time: payload.finalTime || RAC_DEFAULT_FINAL_TIME,
+    temperatureC: payload.finalTemperatureC,
+    relativeHumidityPct: payload.finalHumidityPct,
+  });
+  if (!measValidation.valid || measValidation.temperatureC === undefined || measValidation.relativeHumidityPct === undefined) {
+    throw new Error(measValidation.error || 'Medição final inválida.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const finalMeasurement: FieldEnvironmentalMeasurement = stripUndefinedDeep({
+    time: measValidation.time || RAC_DEFAULT_FINAL_TIME,
+    recordedAt: nowIso,
+    temperatureC: measValidation.temperatureC,
+    relativeHumidityPct: measValidation.relativeHumidityPct,
+    locationNote: String(payload.locationNote || '').trim().slice(0, 300) || undefined,
+    recordedByUid: user.uid,
+    recordedByName: payload.actorName || user.displayName || user.email || 'Colaborador',
+  }) as FieldEnvironmentalMeasurement;
+
+  const averages = computeFieldEnvironmentalAverages(
+    rac.initialMeasurement,
+    finalMeasurement,
+    rac.additionalMeasurements,
+  );
+
+  const normalizedChecks: FieldEnvironmentalChecks = {
+    sameOperationalUnit: Boolean(payload.checks?.sameOperationalUnit),
+    noSuddenWeatherShift: Boolean(payload.checks?.noSuddenWeatherShift),
+    noDirectHeatOrSunExposure: Boolean(payload.checks?.noDirectHeatOrSunExposure),
+    noCondensationOrRain: Boolean(payload.checks?.noCondensationOrRain),
+    representativeForAllCalibrationsInPeriod: Boolean(payload.checks?.representativeForAllCalibrationsInPeriod),
+  };
+
+  const draftCompleted: FieldEnvironmentalRecord = {
+    ...rac,
+    status: 'completed',
+    periodEnd: payload.periodEnd || finalMeasurement.time || rac.periodEnd || RAC_DEFAULT_FINAL_TIME,
+    finalMeasurement,
+    averageTemperatureC: averages.averageTemperatureC,
+    averageRelativeHumidityPct: averages.averageRelativeHumidityPct,
+    temperatureMinC: averages.temperatureMinC,
+    temperatureMaxC: averages.temperatureMaxC,
+    humidityMinPct: averages.humidityMinPct,
+    humidityMaxPct: averages.humidityMaxPct,
+    checks: normalizedChecks,
+    observations:
+      payload.observations !== undefined
+        ? String(payload.observations).trim().slice(0, 1000) || undefined
+        : rac.observations,
+  };
+
+  const evalRes = evaluateFieldEnvironmentalRecordConditions(draftCompleted);
+
+  const updatePayload = stripUndefinedDeep({
+    status: 'completed' as const,
+    periodEnd: draftCompleted.periodEnd,
+    finalMeasurement,
+    averageTemperatureC: averages.averageTemperatureC,
+    averageRelativeHumidityPct: averages.averageRelativeHumidityPct,
+    temperatureMinC: averages.temperatureMinC,
+    temperatureMaxC: averages.temperatureMaxC,
+    humidityMinPct: averages.humidityMinPct,
+    humidityMaxPct: averages.humidityMaxPct,
+    checks: normalizedChecks,
+    representativeForAllCalibrationsInPeriod: evalRes.representative,
+    environmentalEvaluationStatus: evalRes.status,
+    environmentalEvaluationNotes: evalRes.notes,
+    observations: draftCompleted.observations,
+    closedAt: nowIso,
+    closedByUid: user.uid,
+    closedByName: payload.actorName || user.displayName || user.email || 'Colaborador',
+    updatedAt: nowIso,
+    updatedByUid: user.uid,
+    updatedByName: payload.actorName || user.displayName || user.email || 'Colaborador',
+  });
+
+  await updateDoc(doc(db, 'fieldEnvironmentalRecords', rac.id), updatePayload);
+  const completedRecord: FieldEnvironmentalRecord = { ...rac, ...updatePayload };
+
+  const syncRes =
+    payload.reports && payload.instruments
+      ? await applyCompletedRacToUnissuedReportsDoc(completedRecord, payload.reports, payload.instruments)
+      : { updatedReportIds: [], skippedIssuedCerts: [] };
+
+  return {
+    record: completedRecord,
+    syncedUnissuedReportIds: syncRes.updatedReportIds,
+    skippedIssuedCerts: syncRes.skippedIssuedCerts,
+  };
+}
+
+export async function cancelFieldEnvironmentalRecordDoc(
+  rac: FieldEnvironmentalRecord,
+  reason: string,
+  actorName: string,
+): Promise<FieldEnvironmentalRecord> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sessão expirada. Faça login novamente.');
+  if (rac.status !== 'open') {
+    throw new Error('Somente RACs em aberto podem ser cancelados diretamente.');
+  }
+  const cleanReason = String(reason || '').trim();
+  if (cleanReason.length < 5) {
+    throw new Error('Informe o motivo do cancelamento do RAC (mínimo de 5 caracteres).');
+  }
+
+  const nowIso = new Date().toISOString();
+  const patch = {
+    status: 'cancelled' as const,
+    environmentalEvaluationStatus: 'cancelled' as const,
+    environmentalEvaluationNotes: `RAC cancelado: ${cleanReason}`,
+    cancellationReason: cleanReason.slice(0, 500),
+    cancelledAt: nowIso,
+    cancelledByUid: user.uid,
+    cancelledByName: actorName || user.displayName || user.email || 'Colaborador',
+    updatedAt: nowIso,
+    updatedByUid: user.uid,
+    updatedByName: actorName || user.displayName || user.email || 'Colaborador',
+  };
+
+  await updateDoc(doc(db, 'fieldEnvironmentalRecords', rac.id), patch);
+  return { ...rac, ...patch };
+}
+
+export async function submitFieldEnvironmentalRecordAdminCorrection(payload: {
+  recordId: string;
+  username: string;
+  password: string;
+  reason: string;
+  evidence: string;
+  changes: {
+    initialTime?: string;
+    initialTemperatureC?: number | string;
+    initialHumidityPct?: number | string;
+    finalTime?: string;
+    finalTemperatureC?: number | string;
+    finalHumidityPct?: number | string;
+    periodStart?: string;
+    periodEnd?: string;
+    thermoHygrometerId?: string;
+    checks?: FieldEnvironmentalChecks;
+    approveTechnicalReview?: boolean;
+    technicalReviewJustification?: string;
+    observations?: string;
+  };
+}): Promise<{
+  record: FieldEnvironmentalRecord;
+  revision: number;
+  affectedUnissuedReportIds: string[];
+  affectedIssuedCertificateNumbers: string[];
+}> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Sessão expirada. Faça login novamente.');
+  const token = await user.getIdToken();
+  const response = await fetch(
+    `/api/internal/field-environmental-records/${encodeURIComponent(payload.recordId)}/admin-correction`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        username: payload.username,
+        password: payload.password,
+        reason: payload.reason,
+        evidence: payload.evidence,
+        changes: payload.changes,
+      }),
+    },
+  );
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(body?.message || body?.error || 'Falha ao aplicar correção administrativa no RAC.');
+  }
+  return {
+    record: body.record,
+    revision: Number(body.revision) || 1,
+    affectedUnissuedReportIds: Array.isArray(body.affectedUnissuedReportIds) ? body.affectedUnissuedReportIds : [],
+    affectedIssuedCertificateNumbers: Array.isArray(body.affectedIssuedCertificateNumbers)
+      ? body.affectedIssuedCertificateNumbers
+      : [],
+  };
+}
+
+export async function updateClientOperationalUnitsDoc(
+  clientId: string,
+  operationalUnits: ClientOperationalUnit[],
+): Promise<void> {
+  if (!clientId) throw new Error('Cliente inválido.');
+  await updateDoc(doc(db, 'clients', clientId), {
+    operationalUnits: stripUndefinedDeep(operationalUnits),
+    updatedAt: new Date().toISOString(),
+  });
+}
+

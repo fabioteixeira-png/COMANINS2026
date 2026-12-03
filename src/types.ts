@@ -29,6 +29,14 @@ export const INSTRUMENT_TECHNOLOGY_OPTIONS: readonly InstrumentTechnology[] = [
 
 export type CalibrationStatus = 'Aguardando Triagem' | 'Aguardando Calibração' | 'Em Calibração' | 'Calibrado' | 'Aguardando Emissão de Certificado' | 'Entregue' | 'Não Conforme' | 'Disponível para Retirada' | 'Disponível na Prateleira' | 'RNC';
 
+export interface ClientOperationalUnit {
+  id: string;
+  code: string;
+  name: string;
+  active?: boolean;
+  notes?: string;
+}
+
 export interface Client {
   passwordChangeRequired?: boolean;
   id: string;
@@ -39,6 +47,7 @@ export interface Client {
   city: string;
   password?: string; // tolerated only to sanitize legacy client documents
   isFieldService?: boolean;
+  operationalUnits?: ClientOperationalUnit[];
 }
 
 export interface InstrumentRegistrationSnapshot {
@@ -156,6 +165,14 @@ export interface Instrument {
   registrationEvidenceSource?: string;
   complementaryFieldPhoto?: string;
   complementaryFieldPhotoPath?: string;
+  operationalUnitId?: string;
+  operationalUnitName?: string;
+  fieldServicePeriodStart?: string;
+  fieldServicePeriodEnd?: string;
+  fieldEnvironmentalRecordId?: string;
+  fieldEnvironmentalRecordRevision?: number;
+  fieldEnvironmentalSnapshot?: FieldEnvironmentalSnapshot;
+  fieldEnvironmentalUncertaintyMemory?: FieldEnvironmentalUncertaintyMemory;
 }
 
 export type EnvironmentalConditionStatus =
@@ -348,6 +365,13 @@ export interface StandardMetrologicalProfile {
   points: StandardMetrologicalProfilePoint[];
   calibrationDate?: string;
   expirationDate: string;
+  referenceTemperatureMin?: number;
+  referenceTemperatureMax?: number;
+  operatingTemperatureMin?: number;
+  operatingTemperatureMax?: number;
+  thermalCoefficientPerC?: number;
+  thermalCoefficientUnit?: 'percent_span_per_c' | 'output_unit_per_c';
+  thermalCoefficientVerified?: boolean;
 }
 
 export type StandardMetrologicalDataStatus =
@@ -382,6 +406,24 @@ export interface ReferenceStandard {
   identificationVerified?: boolean;
   identificationSource?: string;
   expirationDateSource?: string;
+  isThermoHygrometer?: boolean;
+  calibratedForTemperature?: boolean;
+  calibratedForHumidity?: boolean;
+  temperatureRangeMin?: number;
+  temperatureRangeMax?: number;
+  humidityRangeMin?: number;
+  humidityRangeMax?: number;
+  resolutionTemperature?: number;
+  resolutionHumidity?: number;
+  expandedUncertaintyTemperature?: number;
+  expandedUncertaintyHumidity?: number;
+  referenceTemperatureMin?: number;
+  referenceTemperatureMax?: number;
+  operatingTemperatureMin?: number;
+  operatingTemperatureMax?: number;
+  thermalCoefficientPerC?: number;
+  thermalCoefficientUnit?: 'percent_span_per_c' | 'output_unit_per_c';
+  thermalCoefficientVerified?: boolean;
   isDeleted?: boolean;
   deletedAt?: string;
   deletedBy?: string;
@@ -733,6 +775,14 @@ export interface CalibrationReport {
   standardCorrectionAppliedInMeasurement?: boolean;
   usedPressureProfileSnapshot?: StandardMetrologicalProfile;
   usedElectricalProfileSnapshot?: StandardMetrologicalProfile;
+  operationalUnitId?: string;
+  operationalUnitName?: string;
+  fieldServicePeriodStart?: string;
+  fieldServicePeriodEnd?: string;
+  fieldEnvironmentalRecordId?: string;
+  fieldEnvironmentalRecordRevision?: number;
+  fieldEnvironmentalSnapshot?: FieldEnvironmentalSnapshot;
+  fieldEnvironmentalUncertaintyMemory?: FieldEnvironmentalUncertaintyMemory;
 }
 
 export const BPC_070_36_TAG = 'BPC-070-36';
@@ -1454,6 +1504,11 @@ export interface TransmitterCurveEvaluationOptions {
   enforceConfiguredCycles?: boolean;
   standardCorrectionAppliedInMeasurement?: boolean;
   allowLegacy4To1Fallback?: boolean;
+  fieldEnvironmentalContext?: {
+    isFieldCalibration: boolean;
+    rac?: FieldEnvironmentalRecord | null;
+    snapshot?: FieldEnvironmentalSnapshot | null;
+  };
 }
 
 export interface TransmitterCurveEvaluationResult {
@@ -1485,6 +1540,7 @@ export interface TransmitterCurveEvaluationResult {
   hasMissingStandardUncertaintyData: boolean;
   missingStandardUncertaintyWarning?: string;
   uncertaintyAlgorithmVersion: string;
+  fieldEnvironmentalUncertaintyMemory?: FieldEnvironmentalUncertaintyMemory;
 }
 
 /**
@@ -1508,6 +1564,7 @@ export function evaluateTransmitterCalibrationCurve(
     enforceConfiguredCycles = false,
     standardCorrectionAppliedInMeasurement = false,
     allowLegacy4To1Fallback = false,
+    fieldEnvironmentalContext,
   } = options;
 
   const sigCfg = getTransmitterSignalParameters(outputSignal);
@@ -1596,6 +1653,121 @@ export function evaluateTransmitterCalibrationCurve(
   let allPointsHaveCertifiedElectricalStd = rawPts.length > 0;
   let hasOutOfCalibratedDomainPoints = false;
   const budgetWarnings: string[] = [];
+
+  // Avaliação ambiental de campo para incerteza GUM (usa extremos reais observados, nunca coeficientes fictícios)
+  let fieldEnvironmentalUncertaintyMemory: FieldEnvironmentalUncertaintyMemory | undefined = undefined;
+  let verifiedFieldThermalStdUncertaintyOut = 0;
+  let verifiedFieldThermalLabel = '';
+  let verifiedFieldThermalSource = '';
+  let verifiedFieldThermalRawDeltaT = 0;
+
+  if (fieldEnvironmentalContext?.isFieldCalibration) {
+    const rac = fieldEnvironmentalContext.rac || null;
+    const snap = fieldEnvironmentalContext.snapshot || (rac ? buildFieldEnvironmentalSnapshot(rac) : null);
+    if (snap) {
+      const tMinObs = snap.temperatureMinC;
+      const tMaxObs = snap.temperatureMaxC;
+      const hMinObs = snap.humidityMinPct;
+      const hMaxObs = snap.humidityMaxPct;
+
+      const thermalSpecsHost =
+        (selectedPressureProfile?.thermalCoefficientVerified && selectedPressureProfile.thermalCoefficientPerC
+          ? selectedPressureProfile
+          : null) ||
+        (selectedElectricalProfile?.thermalCoefficientVerified && selectedElectricalProfile.thermalCoefficientPerC
+          ? selectedElectricalProfile
+          : null) ||
+        resolvedStandards.find((s) => s?.thermalCoefficientVerified && Number(s.thermalCoefficientPerC) > 0) ||
+        null;
+
+      const refRangeHost =
+        (selectedPressureProfile &&
+        (selectedPressureProfile.referenceTemperatureMin !== undefined ||
+          selectedPressureProfile.referenceTemperatureMax !== undefined)
+          ? selectedPressureProfile
+          : null) ||
+        (selectedElectricalProfile &&
+        (selectedElectricalProfile.referenceTemperatureMin !== undefined ||
+          selectedElectricalProfile.referenceTemperatureMax !== undefined)
+          ? selectedElectricalProfile
+          : null) ||
+        resolvedStandards.find(
+          (s) => s?.referenceTemperatureMin !== undefined || s?.referenceTemperatureMax !== undefined,
+        ) ||
+        null;
+
+      const refTMin = parseOptionalFiniteNumber(refRangeHost?.referenceTemperatureMin);
+      const refTMax = parseOptionalFiniteNumber(refRangeHost?.referenceTemperatureMax);
+      const opTMin = parseOptionalFiniteNumber(refRangeHost?.operatingTemperatureMin);
+      const opTMax = parseOptionalFiniteNumber(refRangeHost?.operatingTemperatureMax);
+
+      let deltaTMax = 0;
+      if (refTMin !== undefined && tMinObs < refTMin) {
+        deltaTMax = Math.max(deltaTMax, refTMin - tMinObs);
+      }
+      if (refTMax !== undefined && tMaxObs > refTMax) {
+        deltaTMax = Math.max(deltaTMax, tMaxObs - refTMax);
+      }
+
+      let requiresTechReview = false;
+      const reviewReasons: string[] = [];
+
+      if ((opTMin !== undefined && tMinObs < opTMin) || (opTMax !== undefined && tMaxObs > opTMax)) {
+        requiresTechReview = true;
+        reviewReasons.push(
+          `Temperatura extrema observada em campo (${tMinObs.toFixed(1)} a ${tMaxObs.toFixed(1)} ºC) excede a faixa de operação especificada do padrão (${opTMin ?? '-'} a ${opTMax ?? '-'} ºC).`,
+        );
+      }
+
+      if (deltaTMax > 0) {
+        if (thermalSpecsHost && thermalSpecsHost.thermalCoefficientVerified && Number(thermalSpecsHost.thermalCoefficientPerC) > 0) {
+          const coeff = Number(thermalSpecsHost.thermalCoefficientPerC);
+          const coeffUnit = thermalSpecsHost.thermalCoefficientUnit || 'percent_span_per_c';
+          const maxShiftOut =
+            coeffUnit === 'output_unit_per_c'
+              ? coeff * deltaTMax
+              : ((coeff * deltaTMax) / 100) * sigCfg.span;
+          verifiedFieldThermalStdUncertaintyOut = maxShiftOut / Math.sqrt(3);
+          verifiedFieldThermalRawDeltaT = Number(deltaTMax.toFixed(2));
+          verifiedFieldThermalLabel = `Influência Térmica de Campo (ΔT máx = ${verifiedFieldThermalRawDeltaT} ºC)`;
+          verifiedFieldThermalSource = `Especificação térmica verificada do padrão (extremos ${tMinObs.toFixed(1)} a ${tMaxObs.toFixed(1)} ºC vs ref. ${refTMin ?? '-'} a ${refTMax ?? '-'} ºC)`;
+        } else {
+          requiresTechReview = true;
+          reviewReasons.push(
+            `Temperatura observada em campo (${tMinObs.toFixed(1)} a ${tMaxObs.toFixed(1)} ºC) excedeu a faixa térmica de referência do padrão (${refTMin ?? '-'} a ${refTMax ?? '-'} ºC) sem coeficiente térmico verificado cadastrado — encaminhar para revisão técnica sem adotar coeficiente fictício.`,
+          );
+        }
+      }
+
+      if (snap.environmentalEvaluationStatus === 'requires_technical_review') {
+        requiresTechReview = true;
+        if (snap.environmentalEvaluationNotes) {
+          reviewReasons.push(snap.environmentalEvaluationNotes);
+        }
+      }
+
+      fieldEnvironmentalUncertaintyMemory = {
+        racId: snap.racId,
+        racRevision: snap.revision,
+        evaluatedAt: new Date().toISOString(),
+        worstCaseTemperatureMinC: tMinObs,
+        worstCaseTemperatureMaxC: tMaxObs,
+        worstCaseHumidityMinPct: hMinObs,
+        worstCaseHumidityMaxPct: hMaxObs,
+        referenceTemperatureMinC: refTMin,
+        referenceTemperatureMaxC: refTMax,
+        deltaTemperatureMaxC: Number(deltaTMax.toFixed(2)),
+        thermalContributionAdded: verifiedFieldThermalStdUncertaintyOut > 0,
+        thermalContributionOutputUnit:
+          verifiedFieldThermalStdUncertaintyOut > 0
+            ? Number(verifiedFieldThermalStdUncertaintyOut.toFixed(6))
+            : undefined,
+        thermalCoefficientSource: verifiedFieldThermalSource || undefined,
+        requiresTechnicalReview: requiresTechReview,
+        technicalReviewReason: reviewReasons.length > 0 ? reviewReasons.join(' ') : undefined,
+      };
+    }
+  }
 
   const computeExpectedOutputForPv = (pvVal: number): number => {
     return sigCfg.zero + ((pvVal - Number(pvMin)) / pvSpan) * sigCfg.span;
@@ -2130,6 +2302,21 @@ export function evaluateTransmitterCalibrationCurve(
       });
     }
 
+    // 6. Influência térmica verificada em campo (somente quando há coeficiente térmico verificado e ΔT > 0)
+    if (verifiedFieldThermalStdUncertaintyOut > 0) {
+      typeBComponents.push({
+        id: 'env_field_thermal',
+        label: verifiedFieldThermalLabel,
+        source: verifiedFieldThermalSource,
+        rawValue: verifiedFieldThermalRawDeltaT,
+        rawUnit: 'ºC',
+        divisorDescription: '√3 (Retangular — Extremo térmico real do RAC)',
+        sensitivityCoefficient: 1,
+        standardUncertaintyOutputUnit: verifiedFieldThermalStdUncertaintyOut,
+        degreesOfFreedom: 'infinite',
+      });
+    }
+
     const sumVarB = typeBComponents.reduce(
       (acc, comp) => acc + Math.pow(comp.standardUncertaintyOutputUnit, 2),
       0,
@@ -2317,6 +2504,7 @@ export function evaluateTransmitterCalibrationCurve(
     hasMissingStandardUncertaintyData,
     missingStandardUncertaintyWarning,
     uncertaintyAlgorithmVersion: TRANSMITTER_GUM_ALGORITHM_VERSION,
+    fieldEnvironmentalUncertaintyMemory,
   };
 }
 
@@ -2828,12 +3016,17 @@ export interface CertificateIssuanceEligibility {
   environmentalRequirementsSatisfied: boolean;
   metrologicalRequirementsSatisfied: boolean;
   blockReason: string;
+  fieldRacMatch?: FieldRacMatchResult;
 }
 
 export function evaluateCertificateIssuanceEligibility(options: {
   instrument?: Partial<Instrument> | null;
   report?: Partial<CalibrationReport> | null;
   isRncIssued?: boolean;
+  fieldEnvironmentalRecords?: FieldEnvironmentalRecord[];
+  client?: Partial<Client> | null;
+  fieldServiceRecords?: Array<{ clientId?: string; unidade?: string; dataServico?: string }>;
+  mandatoryRacEffectiveDate?: string;
 }): CertificateIssuanceEligibility {
   const inst = options.instrument;
   const report = options.report;
@@ -2920,27 +3113,80 @@ export function evaluateCertificateIssuanceEligibility(options: {
 
   let environmentalRequirementsSatisfied = true;
   let envError = '';
+  let fieldRacMatch: FieldRacMatchResult | undefined = undefined;
 
-  if (envStatus === 'pending_review') {
-    environmentalRequirementsSatisfied = false;
-    envError =
-      'Condição ambiental pendente de avaliação técnica. Regularize a ficha antes de emitir o certificado.';
-  } else if (!modality.isFieldCalibration) {
-    const envEval = evaluateEnvironmentalCompliance({
-      calibrationLocation: modality.calibrationLocation,
-      temperature: reportTemp,
-      humidity: reportHum,
-      allowHistoricalLabFallback: Boolean(report?.id && reportTemp === undefined && reportHum === undefined),
-    });
-    if (!envEval.valid) {
-      environmentalRequirementsSatisfied = false;
-      envError = envEval.errorMessage || 'Condições ambientais de laboratório inválidas.';
-    }
-  } else if (envStatus === 'not_required') {
-    if (String(envJust || '').trim().length < 10) {
+  if (!modality.isFieldCalibration) {
+    // Laboratório Permanente: preservação integral das regras originais
+    if (envStatus === 'pending_review') {
       environmentalRequirementsSatisfied = false;
       envError =
-        'Dispensa ambiental de campo sem justificativa técnica documentada na ficha de calibração.';
+        'Condição ambiental pendente de avaliação técnica. Regularize a ficha antes de emitir o certificado.';
+    } else {
+      const envEval = evaluateEnvironmentalCompliance({
+        calibrationLocation: modality.calibrationLocation,
+        temperature: reportTemp,
+        humidity: reportHum,
+        allowHistoricalLabFallback: Boolean(report?.id && reportTemp === undefined && reportHum === undefined),
+      });
+      if (!envEval.valid) {
+        environmentalRequirementsSatisfied = false;
+        envError = envEval.errorMessage || 'Condições ambientais de laboratório inválidas.';
+      }
+    }
+  } else {
+    // Calibração em Campo: vinculação automática ao RAC (preservando certificados históricos e exceção documentada)
+    if (envStatus === 'not_required') {
+      if (String(envJust || '').trim().length < 10) {
+        environmentalRequirementsSatisfied = false;
+        envError =
+          'Dispensa ambiental de campo sem justificativa técnica documentada na ficha de calibração.';
+      }
+    } else if (report?.certificateIssuedAt && report?.fieldEnvironmentalSnapshot) {
+      fieldRacMatch = {
+        status: 'snapshot_preserved',
+        snapshot: report.fieldEnvironmentalSnapshot,
+        message: 'Condições ambientais preservadas no snapshot do certificado emitido.',
+      };
+    } else if (report?.certificateIssuedAt && !report?.fieldEnvironmentalSnapshot && envStatus !== 'pending_review') {
+      // Certificado histórico já emitido antes da implantação do RAC
+      fieldRacMatch = {
+        status: 'historical_pre_rac',
+        message: 'Certificado histórico emitido antes da vigência obrigatória do RAC.',
+      };
+    } else {
+      fieldRacMatch = matchFieldEnvironmentalRecordForCalibration({
+        instrument: inst,
+        report,
+        fieldEnvironmentalRecords: options.fieldEnvironmentalRecords || [],
+        client: options.client,
+        fieldServiceRecords: options.fieldServiceRecords,
+        mandatoryEffectiveDate: options.mandatoryRacEffectiveDate,
+      });
+
+      if (
+        fieldRacMatch.status === 'rac_completed' ||
+        fieldRacMatch.status === 'snapshot_preserved' ||
+        fieldRacMatch.status === 'historical_pre_rac'
+      ) {
+        if (
+          report?.fieldEnvironmentalUncertaintyMemory?.requiresTechnicalReview &&
+          !report?.environmentalConditionReviewedAt
+        ) {
+          environmentalRequirementsSatisfied = false;
+          envError =
+            report.fieldEnvironmentalUncertaintyMemory.technicalReviewReason ||
+            'Condição térmica em campo requer revisão técnica antes da emissão do certificado.';
+        } else if (envStatus === 'pending_review' && fieldRacMatch.status === 'historical_pre_rac') {
+          environmentalRequirementsSatisfied = false;
+          envError =
+            'Condição ambiental pendente de avaliação técnica. Regularize a ficha antes de emitir o certificado.';
+        }
+      } else {
+        environmentalRequirementsSatisfied = false;
+        envError =
+          fieldRacMatch.message ||
+          'Registro Ambiental de Campo (RAC) concluído é obrigatório para emissão do certificado em campo.';
+      }
     }
   }
 
@@ -2987,6 +3233,7 @@ export function evaluateCertificateIssuanceEligibility(options: {
     environmentalRequirementsSatisfied,
     metrologicalRequirementsSatisfied,
     blockReason,
+    fieldRacMatch,
   };
 }
 
@@ -3007,10 +3254,16 @@ export interface FormattedCertificateEnvironmentalConditions {
 export function formatCertificateEnvironmentalConditions(options: {
   report?: Partial<CalibrationReport> | null;
   instrument?: Partial<Instrument> | null;
+  matchedRac?: FieldEnvironmentalRecord | null;
 }): FormattedCertificateEnvironmentalConditions {
-  const { report, instrument } = options;
+  const { report, instrument, matchedRac } = options;
   const modality = getCalibrationModalityRequirements({ report, instrument });
   const isField = modality.isFieldCalibration;
+
+  const formatCompactPtBr = (val: number): string => {
+    const rounded = Math.round(val * 10) / 10;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace('.', ',');
+  };
 
   const reportTemp = parseOptionalFiniteNumber(report?.temperature);
   const reportHum = parseOptionalFiniteNumber(report?.humidity);
@@ -3019,40 +3272,80 @@ export function formatCertificateEnvironmentalConditions(options: {
     const status = report?.environmentalConditionStatus;
     const justification = String(report?.environmentalConditionJustification || '').trim();
 
+    if (status === 'not_required') {
+      const subText = justification
+        ? `Dispensado: ${justification}`
+        : 'Dispensado conforme procedimento de campo';
+      return {
+        isFieldCalibration: true,
+        calibrationLocation: modality.calibrationLocation,
+        temperatureMain: 'Não aplicável (Campo)',
+        temperatureSub: subText,
+        humidityMain: 'Não aplicável (Campo)',
+        humiditySub: subText,
+        environmentalNote: justification
+          ? `Condição ambiental em campo: medição não requerida (${justification}).`
+          : undefined,
+      };
+    }
+
+    // Prioridade 1: Snapshot imutável persistido na ficha/certificado (nunca alterado silenciosamente após emissão)
+    const snap = report?.fieldEnvironmentalSnapshot;
+    const snapTemp = parseOptionalFiniteNumber(snap?.averageTemperatureC);
+    const snapHum = parseOptionalFiniteNumber(snap?.averageRelativeHumidityPct);
+
+    // Prioridade 2: RAC concluído correspondente para fichas ainda não emitidas
+    const racAvgTemp =
+      !report?.certificateIssuedAt && matchedRac?.status === 'completed'
+        ? parseOptionalFiniteNumber(matchedRac.averageTemperatureC)
+        : undefined;
+    const racAvgHum =
+      !report?.certificateIssuedAt && matchedRac?.status === 'completed'
+        ? parseOptionalFiniteNumber(matchedRac.averageRelativeHumidityPct)
+        : undefined;
+
+    const effectiveTemp =
+      snapTemp !== undefined ? snapTemp : racAvgTemp !== undefined ? racAvgTemp : reportTemp;
+    const effectiveHum =
+      snapHum !== undefined ? snapHum : racAvgHum !== undefined ? racAvgHum : reportHum;
+
+    const hasRacAverage =
+      snapTemp !== undefined ||
+      snapHum !== undefined ||
+      racAvgTemp !== undefined ||
+      racAvgHum !== undefined ||
+      Boolean(report?.fieldEnvironmentalRecordId);
+
     const tempStr =
-      reportTemp !== undefined
-        ? `${String(reportTemp).replace('.', ',')} ºC`
-        : status === 'not_required'
-          ? 'Não aplicável (Campo)'
-          : 'Não registrada em campo';
+      effectiveTemp !== undefined
+        ? `${formatCompactPtBr(effectiveTemp)} ºC`
+        : 'Não registrada em campo';
 
     const humStr =
-      reportHum !== undefined
-        ? `${String(reportHum).replace('.', ',')}%`
-        : status === 'not_required'
-          ? 'Não aplicável (Campo)'
-          : 'Não registrada em campo';
+      effectiveHum !== undefined
+        ? `${formatCompactPtBr(effectiveHum)}% UR`
+        : 'Não registrada em campo';
 
-    const subText =
-      status === 'not_required'
-        ? justification
-          ? `Dispensado: ${justification}`
-          : 'Dispensado conforme procedimento de campo'
-        : reportTemp !== undefined || reportHum !== undefined
-          ? 'Medição registrada em campo'
-          : undefined;
-
+    // Item 4 em campo exibe EXCLUSIVAMENTE Temperatura Ambiente e Umidade Relativa do Ar (média do controle ambiental),
+    // sem horários, sem valores inicial/final separados, sem código do RAC, sem técnico, sem termohigrômetro e sem "Medida no local".
     return {
       isFieldCalibration: true,
       calibrationLocation: modality.calibrationLocation,
       temperatureMain: tempStr,
-      temperatureSub: reportTemp !== undefined ? 'Medida no local' : subText,
-      humidityMain: humStr,
-      humiditySub: reportHum !== undefined ? 'Medida no local' : subText,
-      environmentalNote:
-        status === 'not_required' && justification
-          ? `Condição ambiental em campo: medição não requerida (${justification}).`
+      temperatureSub:
+        effectiveTemp !== undefined
+          ? hasRacAverage
+            ? '(Média do controle ambiental)'
+            : undefined
           : undefined,
+      humidityMain: humStr,
+      humiditySub:
+        effectiveHum !== undefined
+          ? hasRacAverage
+            ? '(Média do controle ambiental)'
+            : undefined
+          : undefined,
+      environmentalNote: undefined,
     };
   }
 
@@ -4255,3 +4548,1142 @@ export interface HealthProgramDocument {
   deletedAt?: string;
   deletedBy?: string;
 }
+
+// ============================================================================
+// REGISTRO AMBIENTAL DE CAMPO (RAC) — ABNT NBR ISO/IEC 17025:2017 / PR-MET-BRK-003
+// ============================================================================
+
+export const RAC_TIMEZONE_DEFAULT = 'America/Bahia';
+export const RAC_MANDATORY_EFFECTIVE_DATE = '2026-12-03';
+export const RAC_DEFAULT_INITIAL_TIME = '08:00';
+export const RAC_DEFAULT_FINAL_TIME = '14:00';
+
+export const BRASKEM_OPERATIONAL_UNITS = [
+  'SAIN1',
+  'SAIN2',
+  'SOIN1',
+  'SOIN2',
+  'PE-1',
+  'PE-2',
+  'PE-3',
+  'IESE',
+  'PVC',
+  'Tegal',
+] as const;
+
+export interface FieldEnvironmentalMeasurement {
+  time: string; // HH:mm (ex: '08:00', '14:00')
+  recordedAt: string; // ISO timestamp
+  temperatureC: number;
+  relativeHumidityPct: number;
+  locationNote?: string;
+  recordedByUid?: string;
+  recordedByName?: string;
+}
+
+export interface FieldEnvironmentalChecks {
+  sameOperationalUnit: boolean;
+  noSuddenWeatherShift: boolean;
+  noDirectHeatOrSunExposure: boolean;
+  noCondensationOrRain: boolean;
+  representativeForAllCalibrationsInPeriod: boolean;
+}
+
+export const EMPTY_FIELD_ENVIRONMENTAL_CHECKS: FieldEnvironmentalChecks = {
+  sameOperationalUnit: false,
+  noSuddenWeatherShift: false,
+  noDirectHeatOrSunExposure: false,
+  noCondensationOrRain: false,
+  representativeForAllCalibrationsInPeriod: false,
+};
+
+export type FieldEnvironmentalRecordStatus = 'open' | 'completed' | 'cancelled';
+export type FieldEnvironmentalRecordScope = 'primary' | 'complementary';
+export type FieldEnvironmentalEvaluationStatus =
+  | 'pending_closure'
+  | 'approved_field'
+  | 'requires_technical_review'
+  | 'cancelled';
+
+export interface FieldEnvironmentalRecordRevisionEntry {
+  revision: number;
+  correctedAt: string;
+  correctedByUid: string;
+  correctedByName: string;
+  reason: string;
+  evidence: string;
+  previousValues?: Record<string, unknown>;
+  newValues?: Record<string, unknown>;
+  affectedUnissuedReportIds?: string[];
+  affectedIssuedCertificateNumbers?: string[];
+}
+
+export interface FieldEnvironmentalRecord {
+  id: string;
+  racCode: string; // ex: RAC-20261203-001
+  clientId: string;
+  clientName: string;
+  unitId: string;
+  unitName: string;
+  serviceDate: string; // YYYY-MM-DD (data efetiva de execução em campo)
+  timezone: string; // America/Bahia
+  scope: FieldEnvironmentalRecordScope;
+  periodStart: string; // HH:mm
+  periodEnd: string; // HH:mm
+  status: FieldEnvironmentalRecordStatus;
+  revision: number;
+  thermoHygrometerId: string;
+  thermoHygrometerTag: string;
+  thermoHygrometerModel?: string;
+  thermoHygrometerSerialNumber?: string;
+  thermoHygrometerCertificate: string;
+  thermoHygrometerExpirationDate: string;
+  thermoHygrometerCalibrationLab?: string;
+  thermoHygrometerResolutionTemperature?: number;
+  thermoHygrometerResolutionHumidity?: number;
+  thermoHygrometerUncertaintyTemperature?: number;
+  thermoHygrometerUncertaintyHumidity?: number;
+  responsibleTechnicianUid: string;
+  responsibleTechnicianName: string;
+  initialMeasurement: FieldEnvironmentalMeasurement;
+  finalMeasurement?: FieldEnvironmentalMeasurement | null;
+  additionalMeasurements?: FieldEnvironmentalMeasurement[];
+  averageTemperatureC?: number | null;
+  averageRelativeHumidityPct?: number | null;
+  temperatureMinC?: number | null;
+  temperatureMaxC?: number | null;
+  humidityMinPct?: number | null;
+  humidityMaxPct?: number | null;
+  checks?: FieldEnvironmentalChecks;
+  representativeForAllCalibrationsInPeriod?: boolean;
+  environmentalEvaluationStatus: FieldEnvironmentalEvaluationStatus;
+  environmentalEvaluationNotes?: string;
+  technicalReviewApprovedAt?: string;
+  technicalReviewApprovedByUid?: string;
+  technicalReviewApprovedByName?: string;
+  technicalReviewJustification?: string;
+  observations?: string;
+  cancellationReason?: string;
+  cancelledAt?: string;
+  cancelledByUid?: string;
+  cancelledByName?: string;
+  createdAt: string;
+  createdByUid: string;
+  createdByName: string;
+  updatedAt: string;
+  updatedByUid?: string;
+  updatedByName?: string;
+  closedAt?: string;
+  closedByUid?: string;
+  closedByName?: string;
+  revisionHistory?: FieldEnvironmentalRecordRevisionEntry[];
+  isDeleted?: boolean;
+}
+
+export interface FieldEnvironmentalSnapshot {
+  racId: string;
+  racCode: string;
+  revision: number;
+  clientId: string;
+  clientName: string;
+  unitId: string;
+  unitName: string;
+  serviceDate: string;
+  timezone: string;
+  periodStart: string;
+  periodEnd: string;
+  averageTemperatureC: number;
+  averageRelativeHumidityPct: number;
+  temperatureMinC: number;
+  temperatureMaxC: number;
+  humidityMinPct: number;
+  humidityMaxPct: number;
+  initialTemperatureC: number;
+  initialHumidityPct: number;
+  initialTime: string;
+  finalTemperatureC: number;
+  finalHumidityPct: number;
+  finalTime: string;
+  additionalMeasurementsCount: number;
+  thermoHygrometerId: string;
+  thermoHygrometerTag: string;
+  thermoHygrometerCertificate: string;
+  thermoHygrometerExpirationDate: string;
+  thermoHygrometerCalibrationLab?: string;
+  representativeForAllCalibrationsInPeriod: boolean;
+  checks: FieldEnvironmentalChecks;
+  environmentalEvaluationStatus: FieldEnvironmentalEvaluationStatus;
+  environmentalEvaluationNotes?: string;
+  responsibleTechnicianUid: string;
+  responsibleTechnicianName: string;
+  capturedAt: string;
+}
+
+export interface FieldEnvironmentalUncertaintyMemory {
+  racId?: string;
+  racRevision?: number;
+  evaluatedAt: string;
+  worstCaseTemperatureMinC?: number;
+  worstCaseTemperatureMaxC?: number;
+  worstCaseHumidityMinPct?: number;
+  worstCaseHumidityMaxPct?: number;
+  referenceTemperatureMinC?: number;
+  referenceTemperatureMaxC?: number;
+  deltaTemperatureMaxC?: number;
+  thermalContributionAdded: boolean;
+  thermalContributionOutputUnit?: number;
+  thermalCoefficientSource?: string;
+  requiresTechnicalReview: boolean;
+  technicalReviewReason?: string;
+}
+
+export function normalizeOperationalUnitId(value?: string | null): string {
+  const raw = String(value || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return raw;
+}
+
+export function normalizeDateIsoOnly(value?: string | null): string {
+  const s = String(value || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    return s.slice(0, 10);
+  }
+  const brMatch = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (brMatch) {
+    return `${brMatch[3]}-${brMatch[2]}-${brMatch[1]}`;
+  }
+  const d = new Date(s);
+  if (!Number.isNaN(d.getTime())) {
+    const yyyy = d.getUTCFullYear();
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  return '';
+}
+
+export function getCurrentBahiaDateIso(now: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: RAC_TIMEZONE_DEFAULT,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // fallback abaixo
+  }
+  const adjusted = new Date(now.getTime() - 3 * 60 * 60 * 1000);
+  return adjusted.toISOString().slice(0, 10);
+}
+
+export function getCurrentBahiaTimeHHMM(now: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('pt-BR', {
+      timeZone: RAC_TIMEZONE_DEFAULT,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const h = parts.find((p) => p.type === 'hour')?.value;
+    const m = parts.find((p) => p.type === 'minute')?.value;
+    if (h && m) return `${h}:${m}`;
+  } catch {
+    // fallback abaixo
+  }
+  const adjusted = new Date(now.getTime() - 3 * 60 * 60 * 1000);
+  return `${String(adjusted.getUTCHours()).padStart(2, '0')}:${String(adjusted.getUTCMinutes()).padStart(2, '0')}`;
+}
+
+export function isValidHHMM(time?: string | null): boolean {
+  const s = String(time || '').trim();
+  const match = s.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+  return Boolean(match);
+}
+
+export function parseTimeToMinutes(time?: string | null): number | null {
+  const s = String(time || '').trim();
+  const match = s.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+export function isBraskemClient(client?: Partial<Client> | null): boolean {
+  if (!client) return false;
+  return /\bbraskem\b/i.test(String(client.name || ''));
+}
+
+/**
+ * Retorna exclusivamente as unidades operacionais pertencentes ao cliente informado.
+ * Garante isolamento total entre clientes (ex.: unidades da Braskem nunca aparecem para ACELEN).
+ */
+export function resolveClientOperationalUnits(
+  client?: Partial<Client> | null,
+  options?: {
+    fieldServiceRecords?: Array<{ clientId?: string; unidade?: string }>;
+    existingRacs?: Array<{ clientId?: string; unitId?: string; unitName?: string }>;
+    existingInstruments?: Array<{ clientId?: string; operationalUnitId?: string; operationalUnitName?: string }>;
+    includeInactive?: boolean;
+  },
+): ClientOperationalUnit[] {
+  if (!client?.id) return [];
+  const map = new Map<string, ClientOperationalUnit>();
+
+  const registerUnit = (name: string, idOverride?: string, codeOverride?: string, active = true) => {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return;
+    const uid = normalizeOperationalUnitId(idOverride || cleanName);
+    if (!uid) return;
+    if (!map.has(uid)) {
+      map.set(uid, {
+        id: uid,
+        code: String(codeOverride || cleanName).trim(),
+        name: cleanName,
+        active,
+      });
+    }
+  };
+
+  if (Array.isArray(client.operationalUnits)) {
+    for (const u of client.operationalUnits) {
+      if (!u) continue;
+      if (!options?.includeInactive && u.active === false) continue;
+      registerUnit(u.name || u.code, u.id, u.code, u.active !== false);
+    }
+  }
+
+  if (isBraskemClient(client)) {
+    for (const unitCode of BRASKEM_OPERATIONAL_UNITS) {
+      registerUnit(unitCode, normalizeOperationalUnitId(unitCode), unitCode, true);
+    }
+  }
+
+  if (Array.isArray(options?.fieldServiceRecords)) {
+    for (const rec of options.fieldServiceRecords) {
+      if (rec?.clientId === client.id && rec.unidade) {
+        registerUnit(rec.unidade);
+      }
+    }
+  }
+
+  if (Array.isArray(options?.existingRacs)) {
+    for (const rac of options.existingRacs) {
+      if (rac?.clientId === client.id && (rac.unitName || rac.unitId)) {
+        registerUnit(rac.unitName || rac.unitId || '', rac.unitId);
+      }
+    }
+  }
+
+  if (Array.isArray(options?.existingInstruments)) {
+    for (const inst of options.existingInstruments) {
+      if (inst?.clientId === client.id && (inst.operationalUnitName || inst.operationalUnitId)) {
+        registerUnit(inst.operationalUnitName || inst.operationalUnitId || '', inst.operationalUnitId);
+      }
+    }
+  }
+
+  return Array.from(map.values());
+}
+
+export function isThermoHygrometerStandard(std?: Partial<ReferenceStandard> | null): boolean {
+  if (!std || std.isDeleted) return false;
+  if (std.isThermoHygrometer === true) return true;
+  const text = `${std.instrumentType || ''} ${std.identification || ''} ${std.model || ''} ${std.range || ''}`.toLowerCase();
+  return (
+    text.includes('termohigr') ||
+    text.includes('termo-higr') ||
+    text.includes('termo higr') ||
+    text.includes('higrômetro') ||
+    text.includes('higrometro') ||
+    text.includes('hygrometer') ||
+    (std.calibratedForTemperature === true && std.calibratedForHumidity === true)
+  );
+}
+
+export interface ThermoHygrometerValidationResult {
+  valid: boolean;
+  isExpiredOnServiceDate: boolean;
+  issues: string[];
+}
+
+export function validateThermoHygrometerForRac(
+  std?: Partial<ReferenceStandard> | null,
+  serviceDate?: string | null,
+): ThermoHygrometerValidationResult {
+  const issues: string[] = [];
+  let isExpiredOnServiceDate = false;
+
+  if (!std || std.isDeleted) {
+    return {
+      valid: false,
+      isExpiredOnServiceDate: false,
+      issues: ['Termohigrômetro não encontrado ou inativo no cadastro de padrões.'],
+    };
+  }
+
+  if (!isThermoHygrometerStandard(std)) {
+    issues.push('O padrão selecionado não está identificado como termohigrômetro.');
+  }
+
+  const tag = String(std.identification || '').trim();
+  const cert = String(std.certificateNumber || '').trim();
+  const expIso = normalizeDateIsoOnly(std.expirationDate);
+  const svcIso = normalizeDateIsoOnly(serviceDate);
+
+  if (!tag) {
+    issues.push('Termohigrômetro sem TAG / identificação única cadastrada.');
+  }
+  if (!cert) {
+    issues.push('Termohigrômetro sem número de certificado de calibração cadastrado.');
+  }
+  if (!expIso) {
+    issues.push('Termohigrômetro sem data de validade de calibração cadastrada.');
+  } else if (svcIso && expIso < svcIso) {
+    isExpiredOnServiceDate = true;
+    issues.push(
+      `Termohigrômetro ${tag || std.id} vencido na data efetiva do serviço (${svcIso}): validade expirou em ${expIso}.`,
+    );
+  }
+
+  if (std.calibratedForTemperature === false) {
+    issues.push('Termohigrômetro marcado como não calibrado para temperatura.');
+  }
+  if (std.calibratedForHumidity === false) {
+    issues.push('Termohigrômetro marcado como não calibrado para umidade relativa.');
+  }
+
+  return {
+    valid: issues.length === 0,
+    isExpiredOnServiceDate,
+    issues,
+  };
+}
+
+export function validateFieldEnvironmentalMeasurement(input: {
+  time?: unknown;
+  temperatureC?: unknown;
+  relativeHumidityPct?: unknown;
+}): { valid: boolean; temperatureC?: number; relativeHumidityPct?: number; time?: string; error?: string } {
+  const timeStr = String(input.time || '').trim();
+  if (!isValidHHMM(timeStr)) {
+    return { valid: false, error: 'Informe um horário válido no formato HH:MM (ex.: 08:00 ou 14:00).' };
+  }
+
+  const tempVal = parseOptionalFiniteNumber(input.temperatureC);
+  if (tempVal === undefined) {
+    return { valid: false, error: 'Informe um valor numérico válido para a Temperatura Ambiente (ºC).' };
+  }
+  if (tempVal < -40 || tempVal > 85) {
+    return {
+      valid: false,
+      error: `Temperatura ambiente fora da faixa física plausível (${tempVal} ºC). Verifique a leitura do termohigrômetro.`,
+    };
+  }
+
+  const humVal = parseOptionalFiniteNumber(input.relativeHumidityPct);
+  if (humVal === undefined) {
+    return { valid: false, error: 'Informe um valor numérico válido para a Umidade Relativa (% UR).' };
+  }
+  if (humVal < 0 || humVal > 100) {
+    return {
+      valid: false,
+      error: `Umidade relativa inválida (${humVal}% UR). O valor deve estar entre 0% e 100%.`,
+    };
+  }
+
+  return {
+    valid: true,
+    time: timeStr,
+    temperatureC: Math.round(tempVal * 100) / 100,
+    relativeHumidityPct: Math.round(humVal * 100) / 100,
+  };
+}
+
+export interface FieldEnvironmentalAveragesResult {
+  averageTemperatureC: number;
+  averageRelativeHumidityPct: number;
+  temperatureMinC: number;
+  temperatureMaxC: number;
+  humidityMinPct: number;
+  humidityMaxPct: number;
+  temperatureAmplitudeC: number;
+  humidityAmplitudePct: number;
+}
+
+export function computeFieldEnvironmentalAverages(
+  initial: FieldEnvironmentalMeasurement,
+  final: FieldEnvironmentalMeasurement,
+  additionalMeasurements?: FieldEnvironmentalMeasurement[],
+): FieldEnvironmentalAveragesResult {
+  const avgTempRaw = (Number(initial.temperatureC) + Number(final.temperatureC)) / 2;
+  const avgHumRaw = (Number(initial.relativeHumidityPct) + Number(final.relativeHumidityPct)) / 2;
+
+  const allMeasurements: FieldEnvironmentalMeasurement[] = [
+    initial,
+    final,
+    ...(Array.isArray(additionalMeasurements) ? additionalMeasurements : []),
+  ].filter(
+    (m) =>
+      m &&
+      Number.isFinite(Number(m.temperatureC)) &&
+      Number.isFinite(Number(m.relativeHumidityPct)),
+  );
+
+  const temps = allMeasurements.map((m) => Number(m.temperatureC));
+  const hums = allMeasurements.map((m) => Number(m.relativeHumidityPct));
+
+  const tMin = Math.min(...temps);
+  const tMax = Math.max(...temps);
+  const hMin = Math.min(...hums);
+  const hMax = Math.max(...hums);
+
+  return {
+    averageTemperatureC: Math.round(avgTempRaw * 100) / 100,
+    averageRelativeHumidityPct: Math.round(avgHumRaw * 100) / 100,
+    temperatureMinC: Math.round(tMin * 100) / 100,
+    temperatureMaxC: Math.round(tMax * 100) / 100,
+    humidityMinPct: Math.round(hMin * 100) / 100,
+    humidityMaxPct: Math.round(hMax * 100) / 100,
+    temperatureAmplitudeC: Math.round((tMax - tMin) * 100) / 100,
+    humidityAmplitudePct: Math.round((hMax - hMin) * 100) / 100,
+  };
+}
+
+export interface FieldEnvironmentalEvaluationResult {
+  status: FieldEnvironmentalEvaluationStatus;
+  representative: boolean;
+  requiresTechnicalReview: boolean;
+  notes: string;
+}
+
+/**
+ * Avalia condições ambientais de campo sem aplicar limites artificiais do laboratório permanente (15–25 ºC / 30–70% UR).
+ * Avalia representatividade e extremos reais observados (nunca mascara extremos pela média).
+ */
+export function evaluateFieldEnvironmentalRecordConditions(
+  record: Partial<FieldEnvironmentalRecord>,
+): FieldEnvironmentalEvaluationResult {
+  if (record.status === 'cancelled') {
+    return {
+      status: 'cancelled',
+      representative: false,
+      requiresTechnicalReview: false,
+      notes: record.cancellationReason || 'RAC cancelado.',
+    };
+  }
+
+  if (record.status !== 'completed' || !record.finalMeasurement || !record.initialMeasurement) {
+    return {
+      status: 'pending_closure',
+      representative: false,
+      requiresTechnicalReview: false,
+      notes: 'RAC em aberto aguardando medição final (ex.: 14:00) e fechamento.',
+    };
+  }
+
+  const averages = computeFieldEnvironmentalAverages(
+    record.initialMeasurement,
+    record.finalMeasurement,
+    record.additionalMeasurements,
+  );
+
+  const checks: FieldEnvironmentalChecks = {
+    ...EMPTY_FIELD_ENVIRONMENTAL_CHECKS,
+    ...(record.checks || {}),
+  };
+
+  const allChecksConfirmed =
+    checks.sameOperationalUnit &&
+    checks.noSuddenWeatherShift &&
+    checks.noDirectHeatOrSunExposure &&
+    checks.noCondensationOrRain &&
+    checks.representativeForAllCalibrationsInPeriod;
+
+  const reviewNotes: string[] = [];
+
+  if (!allChecksConfirmed) {
+    const failedChecks: string[] = [];
+    if (!checks.sameOperationalUnit) failedChecks.push('mesma unidade operacional');
+    if (!checks.noSuddenWeatherShift) failedChecks.push('ausência de mudança climática brusca');
+    if (!checks.noDirectHeatOrSunExposure) failedChecks.push('ausência de exposição térmica/solar direta');
+    if (!checks.noCondensationOrRain) failedChecks.push('ausência de condensação ou chuva');
+    if (!checks.representativeForAllCalibrationsInPeriod) failedChecks.push('representatividade para todo o período');
+    reviewNotes.push(`Critérios de representatividade não confirmados: ${failedChecks.join(', ')}.`);
+  }
+
+  if (averages.humidityMaxPct >= 95) {
+    reviewNotes.push(
+      `Umidade máxima extrema observada (${averages.humidityMaxPct}% UR) com risco potencial de condensação.`,
+    );
+  }
+  if (averages.temperatureMaxC > 55 || averages.temperatureMinC < 0) {
+    reviewNotes.push(
+      `Temperatura extrema observada em campo (${averages.temperatureMinC} a ${averages.temperatureMaxC} ºC) requer análise técnica da adequação do padrão e do instrumento.`,
+    );
+  }
+  if (averages.temperatureAmplitudeC >= 15) {
+    reviewNotes.push(
+      `Amplitude térmica acentuada no período (${averages.temperatureAmplitudeC} ºC entre ${averages.temperatureMinC} ºC e ${averages.temperatureMaxC} ºC).`,
+    );
+  }
+
+  if (reviewNotes.length > 0 && !record.technicalReviewApprovedAt) {
+    return {
+      status: 'requires_technical_review',
+      representative: allChecksConfirmed,
+      requiresTechnicalReview: true,
+      notes: reviewNotes.join(' '),
+    };
+  }
+
+  return {
+    status: 'approved_field',
+    representative: allChecksConfirmed,
+    requiresTechnicalReview: false,
+    notes:
+      record.technicalReviewApprovedAt && reviewNotes.length > 0
+        ? `Aprovado após análise técnica (${record.technicalReviewApprovedByName || 'Responsável Técnico'}): ${record.technicalReviewJustification || ''}`
+        : 'Condições ambientais de campo válidas e representativas para o período.',
+  };
+}
+
+export function buildFieldEnvironmentalSnapshot(
+  rac: FieldEnvironmentalRecord,
+): FieldEnvironmentalSnapshot | null {
+  if (rac.status !== 'completed' || !rac.initialMeasurement || !rac.finalMeasurement) {
+    return null;
+  }
+  const averages = computeFieldEnvironmentalAverages(
+    rac.initialMeasurement,
+    rac.finalMeasurement,
+    rac.additionalMeasurements,
+  );
+  const evalRes = evaluateFieldEnvironmentalRecordConditions(rac);
+  const checks: FieldEnvironmentalChecks = {
+    ...EMPTY_FIELD_ENVIRONMENTAL_CHECKS,
+    ...(rac.checks || {}),
+  };
+
+  return {
+    racId: rac.id,
+    racCode: rac.racCode,
+    revision: rac.revision || 1,
+    clientId: rac.clientId,
+    clientName: rac.clientName,
+    unitId: rac.unitId,
+    unitName: rac.unitName,
+    serviceDate: normalizeDateIsoOnly(rac.serviceDate),
+    timezone: rac.timezone || RAC_TIMEZONE_DEFAULT,
+    periodStart: rac.periodStart || rac.initialMeasurement.time || RAC_DEFAULT_INITIAL_TIME,
+    periodEnd: rac.periodEnd || rac.finalMeasurement.time || RAC_DEFAULT_FINAL_TIME,
+    averageTemperatureC: averages.averageTemperatureC,
+    averageRelativeHumidityPct: averages.averageRelativeHumidityPct,
+    temperatureMinC: averages.temperatureMinC,
+    temperatureMaxC: averages.temperatureMaxC,
+    humidityMinPct: averages.humidityMinPct,
+    humidityMaxPct: averages.humidityMaxPct,
+    initialTemperatureC: rac.initialMeasurement.temperatureC,
+    initialHumidityPct: rac.initialMeasurement.relativeHumidityPct,
+    initialTime: rac.initialMeasurement.time,
+    finalTemperatureC: rac.finalMeasurement.temperatureC,
+    finalHumidityPct: rac.finalMeasurement.relativeHumidityPct,
+    finalTime: rac.finalMeasurement.time,
+    additionalMeasurementsCount: Array.isArray(rac.additionalMeasurements)
+      ? rac.additionalMeasurements.length
+      : 0,
+    thermoHygrometerId: rac.thermoHygrometerId,
+    thermoHygrometerTag: rac.thermoHygrometerTag,
+    thermoHygrometerCertificate: rac.thermoHygrometerCertificate,
+    thermoHygrometerExpirationDate: rac.thermoHygrometerExpirationDate,
+    thermoHygrometerCalibrationLab: rac.thermoHygrometerCalibrationLab,
+    representativeForAllCalibrationsInPeriod: evalRes.representative,
+    checks,
+    environmentalEvaluationStatus: evalRes.status,
+    environmentalEvaluationNotes: evalRes.notes,
+    responsibleTechnicianUid: rac.responsibleTechnicianUid,
+    responsibleTechnicianName: rac.responsibleTechnicianName,
+    capturedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Resolve estritamente a data efetiva de calibração (nunca data de cadastro, digitação ou emissão).
+ */
+export function resolveEffectiveCalibrationServiceDate(options: {
+  report?: Partial<CalibrationReport> | null;
+  instrument?: Partial<Instrument> | null;
+  explicitServiceDate?: string | null;
+}): string {
+  const fromExplicit = normalizeDateIsoOnly(options.explicitServiceDate);
+  if (fromExplicit) return fromExplicit;
+  const fromReportCalDate = normalizeDateIsoOnly((options.report as any)?.calibrationDate);
+  if (fromReportCalDate) return fromReportCalDate;
+  const fromReport = normalizeDateIsoOnly(options.report?.date);
+  if (fromReport) return fromReport;
+  const fromInstrument = normalizeDateIsoOnly(options.instrument?.lastCalibrationDate);
+  if (fromInstrument) return fromInstrument;
+  return '';
+}
+
+export type FieldRacMatchStatus =
+  | 'not_applicable_lab'
+  | 'historical_pre_rac'
+  | 'snapshot_preserved'
+  | 'missing_service_date'
+  | 'missing_unit'
+  | 'rac_not_found'
+  | 'rac_open'
+  | 'rac_completed'
+  | 'rac_not_representative'
+  | 'rac_pending_review'
+  | 'out_of_coverage_window'
+  | 'conflict_requires_selection';
+
+export interface FieldRacMatchResult {
+  status: FieldRacMatchStatus;
+  rac?: FieldEnvironmentalRecord | null;
+  snapshot?: FieldEnvironmentalSnapshot | null;
+  evaluation?: FieldEnvironmentalEvaluationResult;
+  candidates?: FieldEnvironmentalRecord[];
+  serviceDate?: string;
+  unitId?: string;
+  unitName?: string;
+  message: string;
+}
+
+export function matchFieldEnvironmentalRecordForCalibration(options: {
+  instrument?: Partial<Instrument> | null;
+  report?: Partial<CalibrationReport> | null;
+  fieldEnvironmentalRecords: FieldEnvironmentalRecord[];
+  client?: Partial<Client> | null;
+  fieldServiceRecords?: Array<{ clientId?: string; unidade?: string; dataServico?: string }>;
+  explicitServiceDate?: string | null;
+  explicitUnitId?: string | null;
+  explicitUnitName?: string | null;
+  explicitPeriodStart?: string | null;
+  explicitPeriodEnd?: string | null;
+  explicitRacId?: string | null;
+  mandatoryEffectiveDate?: string;
+}): FieldRacMatchResult {
+  const { instrument, report, fieldEnvironmentalRecords } = options;
+  const modality = getCalibrationModalityRequirements({ report, instrument });
+
+  if (!modality.isFieldCalibration) {
+    return {
+      status: 'not_applicable_lab',
+      message: 'Instalação Permanente do Laboratório Comanins (RAC de campo não aplicável).',
+    };
+  }
+
+  // Certificado já emitido com snapshot imutável: preservar sem alterar silenciosamente
+  if (report?.certificateIssuedAt && report?.fieldEnvironmentalSnapshot) {
+    return {
+      status: 'snapshot_preserved',
+      snapshot: report.fieldEnvironmentalSnapshot,
+      serviceDate: report.fieldEnvironmentalSnapshot.serviceDate,
+      unitId: report.fieldEnvironmentalSnapshot.unitId,
+      unitName: report.fieldEnvironmentalSnapshot.unitName,
+      message: `Condições ambientais preservadas pelo snapshot do RAC ${report.fieldEnvironmentalSnapshot.racCode} (Rev. ${report.fieldEnvironmentalSnapshot.revision}).`,
+    };
+  }
+
+  const serviceDate = resolveEffectiveCalibrationServiceDate({
+    report,
+    instrument,
+    explicitServiceDate: options.explicitServiceDate,
+  });
+
+  const cutoverDate = options.mandatoryEffectiveDate || RAC_MANDATORY_EFFECTIVE_DATE;
+
+  const clientId = String(report?.clientId || instrument?.clientId || options.client?.id || '').trim();
+  const rawUnitName = String(
+    options.explicitUnitName ||
+      report?.operationalUnitName ||
+      instrument?.operationalUnitName ||
+      '',
+  ).trim();
+  let unitId = normalizeOperationalUnitId(
+    options.explicitUnitId ||
+      report?.operationalUnitId ||
+      instrument?.operationalUnitId ||
+      rawUnitName,
+  );
+  let unitName = rawUnitName || String(options.explicitUnitId || report?.operationalUnitId || instrument?.operationalUnitId || '').trim();
+
+  // Fallback seguro apenas dentro do MESMO clientId e MESMA data via fieldServiceRecords se houver unidade única inequívoca
+  if (!unitId && clientId && serviceDate && Array.isArray(options.fieldServiceRecords)) {
+    const matchingFieldSvc = options.fieldServiceRecords.filter(
+      (fs) =>
+        fs?.clientId === clientId &&
+        normalizeDateIsoOnly(fs.dataServico) === serviceDate &&
+        String(fs.unidade || '').trim(),
+    );
+    const distinctUnits = Array.from(
+      new Set(matchingFieldSvc.map((fs) => normalizeOperationalUnitId(fs.unidade))),
+    ).filter(Boolean);
+    if (distinctUnits.length === 1) {
+      unitId = distinctUnits[0];
+      unitName = String(matchingFieldSvc[0].unidade || '').trim();
+    }
+  }
+
+  // Verifica se já existem RACs compatíveis (mesmo quando data é anterior ao cutover, ex.: digitação posterior de serviço com RAC cadastrado)
+  const activeRacs = (Array.isArray(fieldEnvironmentalRecords) ? fieldEnvironmentalRecords : []).filter(
+    (r) => r && !r.isDeleted && r.status !== 'cancelled',
+  );
+
+  const exactCandidates =
+    clientId && unitId && serviceDate
+      ? activeRacs.filter(
+          (r) =>
+            r.clientId === clientId &&
+            normalizeOperationalUnitId(r.unitId || r.unitName) === unitId &&
+            normalizeDateIsoOnly(r.serviceDate) === serviceDate,
+        )
+      : [];
+
+  // Compatibilidade histórica: calibrações efetivamente anteriores à data de corte sem RAC permanecem válidas
+  if (serviceDate && serviceDate < cutoverDate && exactCandidates.length === 0) {
+    return {
+      status: 'historical_pre_rac',
+      serviceDate,
+      unitId: unitId || undefined,
+      unitName: unitName || undefined,
+      message: `Calibração histórica em campo (${serviceDate}) anterior à vigência obrigatória do RAC (${cutoverDate}).`,
+    };
+  }
+
+  if (!serviceDate) {
+    return {
+      status: 'missing_service_date',
+      unitId: unitId || undefined,
+      unitName: unitName || undefined,
+      message: 'Informe a data efetiva de calibração em campo para vincular ao RAC.',
+    };
+  }
+
+  if (!clientId || !unitId) {
+    return {
+      status: 'missing_unit',
+      serviceDate,
+      message:
+        'Selecione a Unidade Operacional do cliente nesta ficha de calibração em campo para vinculação automática ao RAC.',
+    };
+  }
+
+  if (exactCandidates.length === 0) {
+    return {
+      status: 'rac_not_found',
+      serviceDate,
+      unitId,
+      unitName,
+      message: `Nenhum Registro Ambiental de Campo (RAC) localizado para a unidade "${unitName || unitId}" na data efetiva ${serviceDate}.`,
+    };
+  }
+
+  const preferredRacId = String(
+    options.explicitRacId ||
+      report?.fieldEnvironmentalRecordId ||
+      instrument?.fieldEnvironmentalRecordId ||
+      '',
+  ).trim();
+
+  // Só aceita preferredRacId se ele pertencer estritamente ao mesmo cliente, unidade e data!
+  let selectedRac: FieldEnvironmentalRecord | null = null;
+  if (preferredRacId) {
+    selectedRac = exactCandidates.find((r) => r.id === preferredRacId) || null;
+  }
+
+  const periodStart = String(
+    options.explicitPeriodStart ||
+      report?.fieldServicePeriodStart ||
+      instrument?.fieldServicePeriodStart ||
+      '',
+  ).trim();
+  const periodEnd = String(
+    options.explicitPeriodEnd ||
+      report?.fieldServicePeriodEnd ||
+      instrument?.fieldServicePeriodEnd ||
+      '',
+  ).trim();
+
+  const coversPeriod = (rac: FieldEnvironmentalRecord): boolean => {
+    if (!periodStart && !periodEnd) return true;
+    const racStartMin = parseTimeToMinutes(rac.periodStart || rac.initialMeasurement?.time);
+    const racEndMin = parseTimeToMinutes(rac.periodEnd || rac.finalMeasurement?.time || '23:59');
+    const calStartMin = parseTimeToMinutes(periodStart);
+    const calEndMin = parseTimeToMinutes(periodEnd);
+    if (racStartMin === null) return true;
+    // Tolerância operacional de 15 minutos na fronteira da janela
+    const tol = 15;
+    if (calStartMin !== null && calStartMin < racStartMin - tol) return false;
+    if (
+      rac.status === 'completed' &&
+      racEndMin !== null &&
+      ((calEndMin !== null && calEndMin > racEndMin + tol) ||
+        (calStartMin !== null && calStartMin > racEndMin + tol))
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  if (!selectedRac) {
+    if (exactCandidates.length === 1) {
+      selectedRac = exactCandidates[0];
+    } else {
+      const covering = exactCandidates.filter(coversPeriod);
+      if (covering.length === 1) {
+        selectedRac = covering[0];
+      } else {
+        const primaries = (covering.length > 0 ? covering : exactCandidates).filter(
+          (r) => r.scope === 'primary',
+        );
+        if (primaries.length === 1 && covering.length === 0) {
+          selectedRac = primaries[0];
+        } else {
+          return {
+            status: 'conflict_requires_selection',
+            candidates: exactCandidates,
+            serviceDate,
+            unitId,
+            unitName,
+            message: `Foram encontrados ${exactCandidates.length} RACs ativos para "${unitName || unitId}" em ${serviceDate}. Selecione explicitamente o RAC correspondente ao período desta calibração.`,
+          };
+        }
+      }
+    }
+  }
+
+  if (!selectedRac) {
+    return {
+      status: 'rac_not_found',
+      serviceDate,
+      unitId,
+      unitName,
+      message: `Nenhum RAC correspondente localizado para "${unitName || unitId}" em ${serviceDate}.`,
+    };
+  }
+
+  if (!coversPeriod(selectedRac)) {
+    return {
+      status: 'out_of_coverage_window',
+      rac: selectedRac,
+      candidates: exactCandidates,
+      serviceDate,
+      unitId,
+      unitName,
+      message: `Período da calibração (${periodStart || '?'}–${periodEnd || '?'}) fora da janela coberta pelo RAC ${selectedRac.racCode} (${selectedRac.periodStart}–${selectedRac.periodEnd}). Registre um RAC complementar ou ajuste a janela.`,
+    };
+  }
+
+  if (selectedRac.status === 'open') {
+    return {
+      status: 'rac_open',
+      rac: selectedRac,
+      candidates: exactCandidates,
+      serviceDate,
+      unitId,
+      unitName,
+      message: `RAC ${selectedRac.racCode} aberto (medição inicial ${selectedRac.initialMeasurement.time}: ${selectedRac.initialMeasurement.temperatureC} ºC / ${selectedRac.initialMeasurement.relativeHumidityPct}% UR). Leituras metrológicas podem ser salvas, mas a emissão do certificado aguarda a medição final (14:00) e fechamento do RAC.`,
+    };
+  }
+
+  const evaluation = evaluateFieldEnvironmentalRecordConditions(selectedRac);
+  const snapshot = buildFieldEnvironmentalSnapshot(selectedRac);
+
+  if (!evaluation.representative && !selectedRac.technicalReviewApprovedAt) {
+    return {
+      status: 'rac_not_representative',
+      rac: selectedRac,
+      snapshot,
+      evaluation,
+      candidates: exactCandidates,
+      serviceDate,
+      unitId,
+      unitName,
+      message: `RAC ${selectedRac.racCode} concluído, porém marcado como não representativo para todas as calibrações do período (${evaluation.notes}). Requer avaliação técnica antes da emissão.`,
+    };
+  }
+
+  if (evaluation.requiresTechnicalReview) {
+    return {
+      status: 'rac_pending_review',
+      rac: selectedRac,
+      snapshot,
+      evaluation,
+      candidates: exactCandidates,
+      serviceDate,
+      unitId,
+      unitName,
+      message: `RAC ${selectedRac.racCode} pendente de avaliação técnica: ${evaluation.notes}`,
+    };
+  }
+
+  return {
+    status: 'rac_completed',
+    rac: selectedRac,
+    snapshot,
+    evaluation,
+    candidates: exactCandidates,
+    serviceDate,
+    unitId,
+    unitName,
+    message: `Vinculado automaticamente ao RAC ${selectedRac.racCode} (${selectedRac.unitName} — ${selectedRac.serviceDate}): média ${snapshot?.averageTemperatureC} ºC / ${snapshot?.averageRelativeHumidityPct}% UR.`,
+  };
+}
+
+export interface FieldRacDemandPendingGroup {
+  key: string;
+  clientId: string;
+  clientName: string;
+  unitId: string;
+  unitName: string;
+  serviceDate: string;
+  instrumentCount: number;
+  instrumentTags: string[];
+  status: FieldRacMatchStatus;
+  racId?: string;
+  racCode?: string;
+  message: string;
+}
+
+export interface FieldRacDemandIndicators {
+  totalFieldCalibrationsInScope: number;
+  linkedCompletedCount: number;
+  openRacInstrumentCount: number;
+  missingRacInstrumentCount: number;
+  reviewRequiredInstrumentCount: number;
+  pendingGroups: FieldRacDemandPendingGroup[];
+}
+
+/**
+ * Calcula indicadores de pendência do RAC estritamente orientados à demanda real:
+ * - Dias sem calibração em campo NUNCA geram pendências;
+ * - Serviços cancelados ou dias apenas de manutenção sem calibrações NUNCA geram pendências;
+ * - RACs cancelados sem calibrações vinculadas NUNCA geram pendências.
+ */
+export function computeFieldRacDemandIndicators(options: {
+  instruments: Instrument[];
+  reports: CalibrationReport[];
+  fieldEnvironmentalRecords: FieldEnvironmentalRecord[];
+  clients: Client[];
+  fieldServiceRecords?: Array<{ clientId?: string; unidade?: string; dataServico?: string }>;
+  mandatoryEffectiveDate?: string;
+}): FieldRacDemandIndicators {
+  const cutoverDate = options.mandatoryEffectiveDate || RAC_MANDATORY_EFFECTIVE_DATE;
+  const activeInstruments = (options.instruments || []).filter((i) => i && !i.isDeleted);
+  const activeReports = (options.reports || []).filter((r) => r && !r.isDeleted);
+  const reportsByInst = new Map<string, CalibrationReport[]>();
+
+  for (const r of activeReports) {
+    const arr = reportsByInst.get(r.instrumentId) || [];
+    arr.push(r);
+    reportsByInst.set(r.instrumentId, arr);
+  }
+
+  let totalFieldCalibrationsInScope = 0;
+  let linkedCompletedCount = 0;
+  let openRacInstrumentCount = 0;
+  let missingRacInstrumentCount = 0;
+  let reviewRequiredInstrumentCount = 0;
+
+  const groupMap = new Map<string, FieldRacDemandPendingGroup>();
+
+  for (const inst of activeInstruments) {
+    const instReports = (reportsByInst.get(inst.id) || []).sort((a, b) =>
+      String(b.updatedAt || b.date || '').localeCompare(String(a.updatedAt || a.date || '')),
+    );
+    const latestReport = instReports[0] || null;
+    const modality = getCalibrationModalityRequirements({ report: latestReport, instrument: inst });
+    if (!modality.isFieldCalibration) continue;
+
+    // Ignora instrumentos ainda em triagem/aguardando sem nenhuma calibração executada e sem data efetiva
+    const serviceDate = resolveEffectiveCalibrationServiceDate({
+      report: latestReport,
+      instrument: inst,
+    });
+    if (!latestReport && !serviceDate) continue;
+    if (serviceDate && serviceDate < cutoverDate) continue;
+    if (latestReport?.environmentalConditionStatus === 'not_required') continue;
+    if (latestReport?.certificateIssuedAt && latestReport?.fieldEnvironmentalSnapshot) {
+      totalFieldCalibrationsInScope += 1;
+      linkedCompletedCount += 1;
+      continue;
+    }
+
+    totalFieldCalibrationsInScope += 1;
+    const client = (options.clients || []).find((c) => c.id === inst.clientId) || null;
+    const match = matchFieldEnvironmentalRecordForCalibration({
+      instrument: inst,
+      report: latestReport,
+      fieldEnvironmentalRecords: options.fieldEnvironmentalRecords || [],
+      client,
+      fieldServiceRecords: options.fieldServiceRecords,
+      mandatoryEffectiveDate: cutoverDate,
+    });
+
+    if (match.status === 'rac_completed' || match.status === 'snapshot_preserved' || match.status === 'historical_pre_rac') {
+      linkedCompletedCount += 1;
+      continue;
+    }
+
+    if (match.status === 'rac_open') {
+      openRacInstrumentCount += 1;
+    } else if (
+      match.status === 'rac_not_found' ||
+      match.status === 'missing_unit' ||
+      match.status === 'missing_service_date'
+    ) {
+      missingRacInstrumentCount += 1;
+    } else {
+      reviewRequiredInstrumentCount += 1;
+    }
+
+    const gKey = `${inst.clientId}__${match.unitId || 'sem-unidade'}__${match.serviceDate || 'sem-data'}__${match.status}`;
+    const existing = groupMap.get(gKey);
+    if (existing) {
+      existing.instrumentCount += 1;
+      if (inst.tag && !existing.instrumentTags.includes(inst.tag)) {
+        existing.instrumentTags.push(inst.tag);
+      }
+    } else {
+      groupMap.set(gKey, {
+        key: gKey,
+        clientId: inst.clientId,
+        clientName: client?.name || inst.clientId,
+        unitId: match.unitId || '',
+        unitName: match.unitName || 'Unidade não informada',
+        serviceDate: match.serviceDate || 'Sem data',
+        instrumentCount: 1,
+        instrumentTags: inst.tag ? [inst.tag] : [inst.certificateNumber || inst.id],
+        status: match.status,
+        racId: match.rac?.id,
+        racCode: match.rac?.racCode,
+        message: match.message,
+      });
+    }
+  }
+
+  return {
+    totalFieldCalibrationsInScope,
+    linkedCompletedCount,
+    openRacInstrumentCount,
+    missingRacInstrumentCount,
+    reviewRequiredInstrumentCount,
+    pendingGroups: Array.from(groupMap.values()).sort((a, b) =>
+      b.serviceDate.localeCompare(a.serviceDate),
+    ),
+  };
+}
+
