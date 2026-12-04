@@ -1180,11 +1180,13 @@ export default function EmployeeManagement({
                                 String(emp.username || '').trim().toLowerCase() !==
                                   String(currentUser?.username || '').trim().toLowerCase() && (
                                   <button
+                                    type="button"
                                     onClick={() => setResetPasswordTarget(emp)}
-                                    className="p-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg transition-colors"
+                                    className="inline-flex items-center space-x-1 px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-800 rounded-lg transition-colors text-[11px] font-bold whitespace-nowrap"
                                     title="Resetar Senha e Gerar Nova Credencial Temporária"
                                   >
-                                    <KeyRound className="h-4 w-4" />
+                                    <KeyRound className="h-3.5 w-3.5" />
+                                    <span>Resetar Senha</span>
                                   </button>
                                 )}
 
@@ -2894,6 +2896,32 @@ export default function EmployeeManagement({
                       </p>
                     </div>
 
+                    {isUserAdmin &&
+                      selectedUser?.id &&
+                      (selectedUser.status || 'Ativo') !== 'Desligado' &&
+                      String(selectedUser.username || '').trim().toLowerCase() !==
+                        String(currentUser?.username || '').trim().toLowerCase() && (
+                        <div className="md:col-span-3 rounded-xl border border-amber-200 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="space-y-1">
+                            <div className="font-extrabold text-amber-950 text-xs flex items-center gap-2">
+                              <KeyRound className="h-4 w-4 text-amber-700" />
+                              <span>Credencial e Reset de Senha do Portal Interno</span>
+                            </div>
+                            <p className="text-[11px] text-amber-900 leading-relaxed">
+                              Caso a senha temporária não funcione ou precise ser reemitida, gere uma nova senha padrão em PDF com troca obrigatória no próximo acesso.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setResetPasswordTarget(selectedUser)}
+                            className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm transition-colors"
+                          >
+                            <KeyRound className="h-4 w-4" />
+                            <span>Resetar Senha</span>
+                          </button>
+                        </div>
+                      )}
+
                     <div className="md:col-span-3">
                       <label className="block font-semibold mb-1">Equipamentos e TI Entregues</label>
                       <input
@@ -3237,6 +3265,20 @@ export default function EmployeeManagement({
               </div>
 
               <div className="flex space-x-2">
+                {isUserAdmin &&
+                  selectedUser.id &&
+                  (selectedUser.status || 'Ativo') !== 'Desligado' &&
+                  String(selectedUser.username || '').trim().toLowerCase() !==
+                    String(currentUser?.username || '').trim().toLowerCase() && (
+                    <button
+                      type="button"
+                      onClick={() => setResetPasswordTarget(selectedUser)}
+                      className="bg-amber-500 hover:bg-amber-600 text-white font-bold px-3 py-1.5 rounded-lg text-xs transition-colors flex items-center space-x-1.5"
+                    >
+                      <KeyRound className="h-4 w-4" />
+                      <span>Resetar Senha</span>
+                    </button>
+                  )}
                 <button
                   type="button"
                   onClick={() => window.print()}
