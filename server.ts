@@ -4141,6 +4141,7 @@ const ADMIN_INSTRUMENT_CORRECTION_FIELDS = new Set([
   'communicationProtocol',
   'communicationProtocolOther',
   'calibrationDate',
+  'receiptDate',
   'calibrationDateEvidence',
   'calibrationProcedure',
   'calibrationProcedureRevision',
@@ -4177,6 +4178,7 @@ const ADMIN_INSTRUMENT_CORRECTION_LABELS: Record<string, string> = {
   communicationProtocol: 'Protocolo de Comunicação',
   communicationProtocolOther: 'Protocolo de Comunicação (Outro)',
   calibrationDate: 'Data Efetiva de Calibração',
+  receiptDate: 'Data de Recebimento',
   calibrationDateEvidence: 'Evidência da Data de Calibração',
   calibrationProcedure: 'Procedimento de Calibração',
   calibrationProcedureRevision: 'Revisão do Procedimento',
@@ -4414,6 +4416,26 @@ app.post(
           normalizedChanges.calibrationDate = parsedCalDate.isoDate;
           continue;
         }
+        if (key === 'receiptDate') {
+          const dateVal = value == null ? '' : String(value).trim();
+          if (!dateVal) continue;
+          const parsedReceiptDate = parseAndValidateCalendarDateYYYYMMDD(dateVal);
+          if (!parsedReceiptDate.valid) {
+            return res.status(400).json({
+              error: 'INVALID_RECEIPT_DATE',
+              message: 'Data de recebimento inválida. Utilize uma data real no formato AAAA-MM-DD.',
+            });
+          }
+          const todayIso = new Date().toISOString().slice(0, 10);
+          if (parsedReceiptDate.isoDate > todayIso) {
+            return res.status(400).json({
+              error: 'RECEIPT_DATE_IN_FUTURE',
+              message: 'A data de recebimento não pode ser uma data futura.',
+            });
+          }
+          normalizedChanges.receiptDate = parsedReceiptDate.isoDate;
+          continue;
+        }
         let nextValue = value == null ? '' : String(value);
         if (key === 'tag' || key === 'model' || key === 'serialNumber') nextValue = nextValue.trim().toUpperCase();
         else nextValue = nextValue.trim();
@@ -4530,7 +4552,9 @@ app.post(
               beforeReport?.calibrationLocation || before?.calibrationLocation || '',
             ).trim();
             const isFieldCal = effectiveLoc === 'Calibração em campo';
-            const intakeIso = String(before?.dataEntrada || '').slice(0, 10);
+            const intakeIso = String(
+              normalizedChanges.receiptDate || beforeReport?.receiptDate || before?.dataEntrada || '',
+            ).slice(0, 10);
             if (
               !isFieldCal &&
               /^\d{4}-\d{2}-\d{2}$/.test(intakeIso) &&
@@ -4565,6 +4589,7 @@ app.post(
         // Separa e compara alterações efetivas (priorizando o valor atual do report para campos da ficha)
         const reportSpecificFieldMap: Record<string, string> = {
           calibrationDate: 'date',
+          receiptDate: 'receiptDate',
           calibrationDateEvidence: 'calibrationDateEvidence',
           instrumentTechnology: 'instrumentTechnology',
           communicationProtocol: 'communicationProtocol',
@@ -4581,6 +4606,9 @@ app.post(
         const effectiveInstrumentChanges: Record<string, any> = {};
         const effectiveReportChanges: Record<string, any> = {};
         const auditChanges: Array<{ field: string; label: string; before: string; after: string }> = [];
+        const isTargetFieldModality =
+          String(beforeReport?.calibrationLocation || before?.calibrationLocation || '').trim() ===
+          CALIBRATION_LOCATION_FIELD;
 
         for (const [key, value] of Object.entries(normalizedChanges)) {
           if (key === 'calibrationDateEvidence' && !Object.prototype.hasOwnProperty.call(normalizedChanges, 'calibrationDate')) {
@@ -4590,13 +4618,17 @@ app.post(
           if (Object.prototype.hasOwnProperty.call(reportSpecificFieldMap, key)) {
             const reportProp = reportSpecificFieldMap[key];
             const prevFromReport =
-              beforeReport && beforeReport[reportProp] !== undefined && beforeReport[reportProp] !== null
+              beforeReport && beforeReport[reportProp] !== undefined && beforeReport[reportProp] !== null && String(beforeReport[reportProp]).trim() !== ''
                 ? String(beforeReport[reportProp])
                 : key === 'calibrationDate'
                   ? String(before?.lastCalibrationDate || '')
-                  : before?.[key] != null
-                    ? String(before[key])
-                    : '';
+                  : key === 'receiptDate'
+                    ? isTargetFieldModality
+                      ? String(beforeReport?.date || before?.lastCalibrationDate || '').slice(0, 10)
+                      : String(before?.dataEntrada || '').slice(0, 10)
+                    : before?.[key] != null
+                      ? String(before[key])
+                      : '';
             const nextStr = value == null ? '' : String(value);
             if (prevFromReport === nextStr) continue;
 
@@ -4612,6 +4644,10 @@ app.post(
                   before,
                   prevFromReport,
                 );
+              }
+            } else if (key === 'receiptDate') {
+              if (isEditingLatestActiveReport || !targetReportDoc) {
+                effectiveInstrumentChanges.dataEntrada = nextStr;
               }
             } else if (key !== 'calibrationDateEvidence') {
               // Sincroniza no cadastro do instrumento apenas se estiver editando a ficha ativa atual (ou se não houver outra ficha)
@@ -4805,6 +4841,7 @@ app.post(
               reportId: targetReportDoc.id,
               certNumber: beforeReport?.certNumber || before?.certificateNumber || '',
               date: beforeReport?.date ?? null,
+              receiptDate: beforeReport?.receiptDate ?? before?.dataEntrada ?? null,
               instrumentTechnology: beforeReport?.instrumentTechnology ?? before?.instrumentTechnology ?? null,
               communicationProtocol: beforeReport?.communicationProtocol ?? before?.communicationProtocol ?? null,
               communicationProtocolOther: beforeReport?.communicationProtocolOther ?? before?.communicationProtocolOther ?? null,

@@ -55,6 +55,7 @@ import {
   resolveTransmitterNormativeReferences,
   buildDefaultCalibrationMethodDescription,
   formatCertificateCalibrationDateDisplay,
+  formatCertificateReceiptDateDisplay,
   formatCertificateIssuedDateDisplay,
   formatCertificateCalibrationLocationDisplay,
   hasPersistedTransmitterCurveEvaluation,
@@ -1371,19 +1372,7 @@ export default function ClientPortal({
                     <div>
                       <p className="font-bold text-sm uppercase mb-1">3. Identificação da Calibração:</p>
                       <div className="pl-4 grid grid-cols-3 gap-1">
-                        <p><span className="font-bold">Data de recebimento:</span> {(() => {
-                          const raw = inst?.dataEntrada || (inst as any)?.dateOfIntake || (inst as any)?.dataDaEntrada;
-                          if (!raw) {
-                            return isFieldCalibrationModality(calibrationLocation)
-                              ? 'Não aplicável (Calibração em campo)'
-                              : 'Não informada';
-                          }
-                          if (raw.includes('-')) {
-                            const p = raw.split('-');
-                            if (p.length === 3 && p[0].length === 4) return `${p[2]}/${p[1]}/${p[0]}`;
-                          }
-                          return raw;
-                        })()}</p>
+                        <p><span className="font-bold">Data de recebimento:</span> {formatCertificateReceiptDateDisplay({ report: selectedReport, instrument: inst })}</p>
                         <p><span className="font-bold">Data de calibração:</span> {formatCertificateCalibrationDateDisplay({ report: selectedReport, instrument: inst })}</p>
                         <p><span className="font-bold">Data de emissão:</span> {formatCertificateIssuedDateDisplay({ report: selectedReport, instrument: inst }).dateText}</p>
                       </div>

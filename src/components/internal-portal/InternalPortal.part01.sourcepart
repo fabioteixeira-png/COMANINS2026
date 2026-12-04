@@ -273,6 +273,7 @@ import {
   resolveTransmitterNormativeReferences,
   buildDefaultCalibrationMethodDescription,
   formatCertificateCalibrationDateDisplay,
+  formatCertificateReceiptDateDisplay,
   formatCertificateIssuedDateDisplay,
   formatCertificateCalibrationLocationDisplay,
   hasPersistedTransmitterCurveEvaluation,
@@ -2020,13 +2021,31 @@ export default function InternalPortal({
         instrument.lastCalibrationDate ||
         "",
     ).trim();
-    const normalizedCalDate = (() => {
-      const dmy = rawCalDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    const normalizeDateToYmd = (rawValue: unknown): string => {
+      const text = String(rawValue || "").trim();
+      const dmy = text.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
       if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
-      const ymd = rawCalDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      const ymd = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
       if (ymd) return `${ymd[1]}-${ymd[2]}-${ymd[3]}`;
-      return rawCalDate;
-    })();
+      return text;
+    };
+    const normalizedCalDate = normalizeDateToYmd(rawCalDate);
+    const isFieldAdminTarget = getCalibrationModalityRequirements({
+      report: activeReport,
+      instrument,
+    }).isFieldCalibration;
+    const rawExplicitReceipt = String(activeReport?.receiptDate || "").trim();
+    const rawLabIntake = String(
+      instrument.dataEntrada ||
+        (instrument as any).dateOfIntake ||
+        (instrument as any).dataDaEntrada ||
+        "",
+    ).trim();
+    const normalizedReceiptDate = rawExplicitReceipt
+      ? normalizeDateToYmd(rawExplicitReceipt)
+      : isFieldAdminTarget
+        ? normalizedCalDate
+        : normalizeDateToYmd(rawLabIntake);
 
     const resolvedAdminProtocol = resolveInstrumentCommunicationProtocol(activeReport, instrument);
     setAdminCorrectionTarget(instrument);
@@ -2042,6 +2061,9 @@ export default function InternalPortal({
       communicationProtocolOther: resolvedAdminProtocol.protocolOther || "",
       calibrationDate: normalizedCalDate,
       initialCalibrationDate: normalizedCalDate,
+      receiptDate: normalizedReceiptDate,
+      initialReceiptDate: normalizedReceiptDate,
+      isFieldCalibration: isFieldAdminTarget,
       calibrationDateEvidence:
         activeReport?.calibrationDateEvidence ||
         instrument.calibrationDateEvidence ||
@@ -2312,6 +2334,11 @@ export default function InternalPortal({
       if (rawCalDate) {
         changes.calibrationDate = rawCalDate;
         changes.calibrationDateEvidence = String(adminCorrectionForm.calibrationDateEvidence || "").trim();
+      }
+      const rawReceiptDate = String(adminCorrectionForm.receiptDate || "").trim();
+      const initialReceiptDate = String(adminCorrectionForm.initialReceiptDate || "").trim();
+      if (rawReceiptDate && rawReceiptDate !== initialReceiptDate) {
+        changes.receiptDate = rawReceiptDate;
       }
       if (isFieldCalibrationModality(adminCorrectionTarget.calibrationLocation)) {
         const nextUnitName = String(adminCorrectionForm.operationalUnitName || "").trim();

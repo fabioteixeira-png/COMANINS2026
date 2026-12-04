@@ -710,6 +710,8 @@ export interface CalibrationReport {
   signaturePath?: string;
   emitterUser?: string;
   date: string;
+  /** Data de recebimento específica da ficha/certificado (YYYY-MM-DD), ajustável via Correção Administrativa */
+  receiptDate?: string;
   instrumentType?: InstrumentType;
   instrumentTechnology?: InstrumentTechnology | string;
   communicationProtocol?: CommunicationProtocol | string;
@@ -4253,10 +4255,50 @@ export function formatCertificateIssuedDateDisplay(options: {
 }
 
 /**
+ * Formata a Data de Recebimento no Item 3 do certificado.
+ * - Se houver `report.receiptDate` explicitamente definida (ex.: via Correção Administrativa), exibe essa data.
+ * - Para calibração em campo (`Calibração em campo`), utiliza automaticamente a mesma data da calibração (`Data de calibração`).
+ * - Para instalação permanente do laboratório, preserva o comportamento padrão (`instrument.dataEntrada` / `dateOfIntake` / `dataDaEntrada`).
+ */
+export function formatCertificateReceiptDateDisplay(options: {
+  report?: Partial<CalibrationReport> | null;
+  instrument?: Partial<Instrument> | null;
+}): string {
+  const { report, instrument } = options;
+
+  const formatRawDate = (rawVal: unknown): string => {
+    const raw = String(rawVal || '').trim();
+    if (!raw) return '';
+    const ymd = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymd) return `${ymd[3]}/${ymd[2]}/${ymd[1]}`;
+    const dmy = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    if (dmy) return raw;
+    return raw;
+  };
+
+  const explicitReportReceipt = formatRawDate(report?.receiptDate);
+  if (explicitReportReceipt) {
+    return explicitReportReceipt;
+  }
+
+  const modality = getCalibrationModalityRequirements({ report, instrument });
+  if (modality.isFieldCalibration) {
+    return formatCertificateCalibrationDateDisplay({ report, instrument });
+  }
+
+  const labIntake = formatRawDate(
+    instrument?.dataEntrada ||
+      (instrument as any)?.dateOfIntake ||
+      (instrument as any)?.dataDaEntrada,
+  );
+  return labIntake || 'Não informada';
+}
+
+/**
  * Seção 13: Formata o Local de Calibração no Item 3 do certificado.
  * - Laboratório permanente: "Instalação Permanente do Laboratório Comanins"
- * - Calibração em campo: complementa automaticamente com cliente, unidade operacional efetiva e "In situ"
- *   (ex.: "Instalações do cliente ACELEN — <Unidade> — In situ" ou "Instalações do cliente BRASKEM — SAIN1 — In situ").
+ * - Calibração em campo: complementa automaticamente com cliente, unidade operacional efetiva e "In site"
+ *   (ex.: "Instalações do cliente ACELEN — <Unidade> — In site" ou "Instalações do cliente BRASKEM — SAIN1 — In site").
  */
 export function formatCertificateCalibrationLocationDisplay(options: {
   report?: Partial<CalibrationReport> | null;
@@ -4291,7 +4333,8 @@ export function formatCertificateCalibrationLocationDisplay(options: {
       lower.includes('instalações do cliente') ||
       lower === 'campo' ||
       lower === 'in-loco' ||
-      lower === 'in situ'
+      lower === 'in situ' ||
+      lower === 'in site'
     );
   };
 
@@ -4310,15 +4353,15 @@ export function formatCertificateCalibrationLocationDisplay(options: {
       : '';
 
   if (cleanClient && cleanUnit) {
-    return `Instalações do cliente ${cleanClient} — ${cleanUnit} — In situ`;
+    return `Instalações do cliente ${cleanClient} — ${cleanUnit} — In site`;
   }
   if (cleanClient) {
-    return `Instalações do cliente ${cleanClient} — In situ`;
+    return `Instalações do cliente ${cleanClient} — In site`;
   }
   if (cleanUnit) {
-    return `Instalações do cliente — ${cleanUnit} — In situ`;
+    return `Instalações do cliente — ${cleanUnit} — In site`;
   }
-  return 'Instalações do cliente — In situ';
+  return 'Instalações do cliente — In site';
 }
 
 /**

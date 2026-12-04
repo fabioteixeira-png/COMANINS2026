@@ -4911,27 +4911,10 @@
                                 <span className="font-bold">
                                   Data de recebimento:
                                 </span>{" "}
-                                {(() => {
-                                  const raw =
-                                    inst.dataEntrada ||
-                                    (inst as any).dateOfIntake ||
-                                    (inst as any).dataDaEntrada;
-                                  const effLoc = resolveEffectiveCalibrationLocation({
-                                    report,
-                                    instrument: inst,
-                                  });
-                                  if (!raw) {
-                                    return isFieldCalibrationModality(effLoc)
-                                      ? "Não aplicável (Calibração em campo)"
-                                      : "Não informada";
-                                  }
-                                  if (raw.includes("-")) {
-                                    const p = raw.split("-");
-                                    if (p.length === 3 && p[0].length === 4)
-                                      return `${p[2]}/${p[1]}/${p[0]}`;
-                                  }
-                                  return raw;
-                                })()}
+                                {formatCertificateReceiptDateDisplay({
+                                  report,
+                                  instrument: inst,
+                                })}
                               </p>
                               <p>
                                 <span className="font-bold">
