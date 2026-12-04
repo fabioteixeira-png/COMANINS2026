@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { 
   Users, UserPlus, FileText, ShieldAlert, Lock, Calendar, Award, 
   Stethoscope, Phone, Mail, MapPin, Briefcase, CreditCard, HeartPulse, 
-  Key, Printer, Search, Filter, Trash2, Edit, CheckCircle, AlertTriangle, 
+  Key, KeyRound, Printer, Search, Filter, Trash2, Edit, CheckCircle, AlertTriangle, 
   XCircle, Plus, Eye, Clock, ShieldCheck, FileSpreadsheet, Building,
   AlertCircle, ChevronRight, User, AlertOctagon, Check, Camera, Upload,
   Paperclip, Download, X, Image, Maximize, Minimize
@@ -15,6 +15,7 @@ import { maskCPF, maskPhone, maskCEP } from '../utils/masks';
 import { compressImageToWebResolution } from '../lib/imageCompressor';
 import { verifyCurrentAdminPassword } from '../utils/authApi';
 import { isAdministratorAccess, userHasAccessModule } from '../access-control';
+import AdminResetPasswordModal from './AdminResetPasswordModal';
 
 interface EmployeeManagementProps {
   currentUser: { name: string; username: string; role: string; register: string; permissionLevel?: string; accessProfileId?: string; allowedModules?: string[] } | null;
@@ -64,6 +65,7 @@ export default function EmployeeManagement({
   const [isMaximized, setIsMaximized] = useState(false);
   const [showViewModal, setShowViewModal] = useState(false);
   const [selectedUser, setSelectedUser] = useState<PortalUser | null>(null);
+  const [resetPasswordTarget, setResetPasswordTarget] = useState<PortalUser | null>(null);
   const [activeFormTab, setActiveFormTab] = useState<number>(1); // 1 to 7
   
   // Document attachment local state
@@ -1171,6 +1173,20 @@ export default function EmployeeManagement({
                               >
                                 <Edit className="h-4 w-4" />
                               </button>
+
+                              {isUserAdmin &&
+                                emp.id &&
+                                empStatus !== 'Desligado' &&
+                                String(emp.username || '').trim().toLowerCase() !==
+                                  String(currentUser?.username || '').trim().toLowerCase() && (
+                                  <button
+                                    onClick={() => setResetPasswordTarget(emp)}
+                                    className="p-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg transition-colors"
+                                    title="Resetar Senha e Gerar Nova Credencial Temporária"
+                                  >
+                                    <KeyRound className="h-4 w-4" />
+                                  </button>
+                                )}
 
                               {isUserAdmin && (
                                 <button
@@ -3582,6 +3598,11 @@ export default function EmployeeManagement({
           </div>
         </div>
       )}
+
+      <AdminResetPasswordModal
+        targetUser={resetPasswordTarget}
+        onClose={() => setResetPasswordTarget(null)}
+      />
     </div>
   );
 }

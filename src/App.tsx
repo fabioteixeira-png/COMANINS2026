@@ -540,12 +540,33 @@ export default function App() {
   // USER MANAGEMENT ACTIONS (Firestore)
   const handleAddInternalUser = async (newUser: { name: string; username: string; role: string; permissionLevel?: string; accessProfileId?: string; register: string; password?: string }) => {
     try {
-      const email = `${newUser.username.toLowerCase()}@comanins.internal`;
+      const normalizedUsername = newUser.username
+        .trim()
+        .toLowerCase()
+        .replace(/^@+/, '')
+        .replace(/@comanins\.internal$/i, '');
+      const email = `${normalizedUsername}@comanins.internal`;
       const initialAccessProfileId = newUser.accessProfileId || 'limited';
       const generatedTempPass = (() => {
-        const bytes = new Uint32Array(4);
-        crypto.getRandomValues(bytes);
-        return `Tmp#${Array.from(bytes).map(v => v.toString(36)).join('')}Aa1!`;
+        const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+        const lower = 'abcdefghijkmnopqrstuvwxyz';
+        const digits = '23456789';
+        const all = upper + lower + digits;
+        const randomBuf = new Uint8Array(16);
+        crypto.getRandomValues(randomBuf);
+        let idx = 0;
+        const pick = (chars: string) => chars[randomBuf[idx++] % chars.length];
+        const body = [
+          pick(upper),
+          pick(lower),
+          pick(digits),
+          ...Array.from({ length: 5 }, () => pick(all)),
+        ];
+        for (let i = body.length - 1; i > 0; i -= 1) {
+          const j = randomBuf[idx++ % randomBuf.length] % (i + 1);
+          [body[i], body[j]] = [body[j], body[i]];
+        }
+        return `Tmp#${body.slice(0, 4).join('')}-${body.slice(4, 8).join('')}#${pick(digits)}!`;
       })();
       const tempPass = newUser.password || generatedTempPass;
       
@@ -565,7 +586,7 @@ export default function App() {
       }
 
       const existingPortalUser = internalUsers.find(
-        (user) => user.username.trim().toLowerCase() === newUser.username.trim().toLowerCase()
+        (user) => user.username.trim().toLowerCase() === normalizedUsername
       );
       if (existingPortalUser) {
         if (existingPortalUser.authUid && existingPortalUser.authUid !== data.uid) {
@@ -593,6 +614,7 @@ export default function App() {
         return acc;
       }, {} as any);
       
+      cleanUser.username = normalizedUsername;
       cleanUser.passwordChangeRequired = true;
       cleanUser.authUid = data.uid;
       cleanUser.authEmail = email;
@@ -608,7 +630,7 @@ export default function App() {
         try {
           const pdfName = await downloadInternalAccessCredentialsPdf({
             collaboratorName: newUser.name,
-            username: newUser.username.trim().toLowerCase(),
+            username: normalizedUsername,
             temporaryPassword: tempPass,
             siteUrl: window.location.origin,
           });
@@ -616,7 +638,7 @@ export default function App() {
         } catch (pdfError) {
           console.error('Error generating internal access PDF:', pdfError);
           try {
-            await navigator.clipboard.writeText(`Usuário: ${newUser.username.trim().toLowerCase()}\nSenha temporária: ${tempPass}\nAcesso: ${window.location.origin}`);
+            await navigator.clipboard.writeText(`Usuário: ${normalizedUsername}\nSenha temporária: ${tempPass}\nAcesso: ${window.location.origin}`);
             alert('Usuário criado com sucesso. Não foi possível gerar o PDF, mas as credenciais foram copiadas para a área de transferência.');
           } catch (clipboardError) {
             console.error('Error copying temporary credentials:', clipboardError);

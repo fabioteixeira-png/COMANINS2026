@@ -128,7 +128,11 @@ export default function LoginScreen({
   const handleInternalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
-    const cleanUser = username.trim().toLowerCase();
+    const cleanUser = username
+      .trim()
+      .toLowerCase()
+      .replace(/^@+/, '')
+      .replace(/@comanins\.internal$/i, '');
     const cleanPass = internalPassword.trim();
     
     const email = `${cleanUser}@comanins.internal`;

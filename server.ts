@@ -736,6 +736,28 @@ const generateClientPortalPassword = (): string => {
   return `${raw.slice(0, 4).join('')}-${raw.slice(4, 8).join('')}-${raw.slice(8, 12).join('')}`;
 };
 
+// Generates a high-entropy, easy-to-type temporary password for internal collaborators
+// (excludes ambiguous characters 0/O/1/l/I and satisfies all complexity requirements).
+const generateInternalTemporaryPassword = (): string => {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const all = upper + lower + digits;
+  const pick = (chars: string) => chars[randomBytes(1)[0] % chars.length];
+
+  const body = [
+    pick(upper),
+    pick(lower),
+    pick(digits),
+    ...Array.from({ length: 5 }, () => pick(all)),
+  ];
+  for (let i = body.length - 1; i > 0; i -= 1) {
+    const j = randomBytes(1)[0] % (i + 1);
+    [body[i], body[j]] = [body[j], body[i]];
+  }
+  return `Tmp#${body.slice(0, 4).join('')}-${body.slice(4, 8).join('')}#${pick(digits)}!`;
+};
+
 const requireInternalPortalRequester = async (decoded: any) => {
   const accountType = String(decoded?.accountType || '').trim().toLowerCase();
   const email = String(decoded?.email || '').trim().toLowerCase();
@@ -9585,6 +9607,200 @@ app.put(
       }
       console.error('Assign access profile error:', error);
       return res.status(500).json({ error: 'INTERNAL_SERVER_ERROR' });
+    }
+  },
+);
+
+app.post(
+  '/api/internal/portal-users/:id/reset-password',
+  requireAuth,
+  requireInternalAccount,
+  requireAdministratorAccount,
+  adminApiRateLimit,
+  async (req: AuthRequest, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!adminAuth || !firestoreDb) {
+        return res.status(503).json({
+          error: 'AUTH_SERVICE_UNAVAILABLE',
+          message: 'Serviço de autenticação indisponível no momento.',
+        });
+      }
+
+      const targetId = asLimitedString(req.params.id, 160);
+      const adminPassword = String(req.body?.adminPassword || '');
+      if (!targetId) {
+        return res.status(400).json({ error: 'INVALID_USER_ID', message: 'Colaborador inválido.' });
+      }
+      if (!adminPassword) {
+        return res.status(400).json({
+          error: 'ADMIN_PASSWORD_REQUIRED',
+          message: 'Informe sua senha de administrador para autorizar o reset de senha.',
+        });
+      }
+
+      const requester = await verifyCurrentAdministratorPassword(
+        req.user,
+        req.user?.email || '',
+        adminPassword,
+      );
+      if (!requester) {
+        return res.status(403).json({
+          error: 'ADMIN_REAUTH_REQUIRED',
+          message: 'Senha de administrador inválida.',
+        });
+      }
+
+      if (requester.id === targetId) {
+        return res.status(409).json({
+          error: 'CANNOT_RESET_OWN_PASSWORD',
+          message: 'Por segurança, o administrador conectado não pode resetar a própria senha por esta ação.',
+        });
+      }
+
+      const targetRef = firestoreDb.collection('portalUsers').doc(targetId);
+      const targetSnapshot = await targetRef.get();
+      if (!targetSnapshot.exists) {
+        return res.status(404).json({
+          error: 'PORTAL_USER_NOT_FOUND',
+          message: 'Cadastro do colaborador não encontrado.',
+        });
+      }
+
+      const target: any = { id: targetSnapshot.id, ...targetSnapshot.data() };
+      if (normalizeAccessValue(target.status) === 'desligado') {
+        return res.status(409).json({
+          error: 'COLLABORATOR_DISMISSED',
+          message: 'Colaboradores desligados não podem receber nova senha de acesso.',
+        });
+      }
+
+      const resolvedUsername = String(target.username || '')
+        .trim()
+        .toLowerCase()
+        .replace(/^@+/, '')
+        .replace(/@comanins\.internal$/i, '');
+      if (!resolvedUsername || resolvedUsername.includes('@') || /\s/.test(resolvedUsername)) {
+        return res.status(400).json({
+          error: 'INVALID_USERNAME',
+          message: 'O usuário (login) cadastrado para este colaborador é inválido.',
+        });
+      }
+
+      const technicalEmail = `${resolvedUsername}@comanins.internal`;
+      const temporaryPassword = generateInternalTemporaryPassword();
+
+      let authUser: any = null;
+      const existingUid = String(target.authUid || '').trim();
+      if (existingUid) {
+        try {
+          authUser = await adminAuth.getUser(existingUid);
+        } catch (error: any) {
+          if (error?.code !== 'auth/user-not-found') throw error;
+        }
+      }
+
+      if (!authUser) {
+        try {
+          const emailUser = await adminAuth.getUserByEmail(technicalEmail);
+          const boundOther = await firestoreDb
+            .collection('portalUsers')
+            .where('authUid', '==', emailUser.uid)
+            .limit(2)
+            .get();
+          const conflictDoc = boundOther.docs.find((d) => d.id !== target.id);
+          if (conflictDoc) {
+            return res.status(409).json({
+              error: 'AUTH_UID_CONFLICT',
+              message: 'Esta conta de autenticação já está vinculada a outro colaborador.',
+            });
+          }
+          authUser = emailUser;
+        } catch (error: any) {
+          if (error?.code !== 'auth/user-not-found') throw error;
+        }
+      }
+
+      let recreatedAuthAccount = false;
+      if (authUser) {
+        authUser = await adminAuth.updateUser(authUser.uid, {
+          email: technicalEmail,
+          password: temporaryPassword,
+          disabled: false,
+        });
+        await adminAuth.revokeRefreshTokens(authUser.uid);
+      } else {
+        authUser = await adminAuth.createUser({
+          email: technicalEmail,
+          password: temporaryPassword,
+          emailVerified: false,
+          disabled: false,
+        });
+        recreatedAuthAccount = true;
+      }
+
+      const nowIso = new Date().toISOString();
+      const actorName = String(requester?.name || requester?.username || 'Administrador');
+      const existingLogs = Array.isArray(target.auditLogs) ? target.auditLogs : [];
+      const newAuditEntry = {
+        date: new Date(nowIso).toLocaleString('pt-BR', { timeZone: 'America/Bahia' }),
+        user: actorName,
+        action: 'RESET ADMINISTRATIVO DE SENHA DE ACESSO',
+        details: 'Nova senha temporária gerada com troca obrigatória no próximo login.',
+      };
+
+      await targetRef.update({
+        username: resolvedUsername,
+        authUid: authUser.uid,
+        authEmail: technicalEmail,
+        passwordChangeRequired: true,
+        mustChangePassword: true,
+        password: FieldValue.delete(),
+        passwordResetAt: nowIso,
+        passwordResetBy: actorName,
+        auditLogs: [newAuditEntry, ...existingLogs].slice(0, 100),
+      });
+
+      const hydratedTarget = await refreshInternalUserClaims({
+        ...target,
+        username: resolvedUsername,
+        authUid: authUser.uid,
+        authEmail: technicalEmail,
+        passwordChangeRequired: true,
+        mustChangePassword: true,
+      });
+
+      await firestoreDb.collection('systemAuditLogs').add({
+        action: 'ADMIN_INTERNAL_PASSWORD_RESET',
+        entityType: 'portalUser',
+        entityId: targetId,
+        actorUid: String(req.user?.uid || ''),
+        actorName,
+        actorRole: String(requester?.accessProfileName || requester?.permissionLevel || 'Administrador'),
+        createdAt: nowIso,
+        immutable: true,
+        summary: `Senha temporária redefinida pelo administrador para ${String(target?.name || resolvedUsername)} (@${resolvedUsername})`,
+        metadata: {
+          targetUsername: resolvedUsername,
+          recreatedAuthAccount,
+          passwordChangeRequired: true,
+        },
+      });
+
+      return res.json({
+        success: true,
+        username: resolvedUsername,
+        collaboratorName: String(target?.name || resolvedUsername),
+        temporaryPassword,
+        recreatedAuthAccount,
+        user: sanitizePortalUserForClient(hydratedTarget),
+      });
+    } catch (error: any) {
+      console.error('Admin internal password reset error:', error);
+      return res.status(500).json({
+        error: 'INTERNAL_PASSWORD_RESET_FAILED',
+        message: 'Não foi possível resetar a senha deste colaborador no momento.',
+      });
     }
   },
 );

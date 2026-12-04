@@ -4,6 +4,7 @@ import type { PortalUser } from "../lib/firebase";
 import type { AccessMode, AccessModuleId, AccessProfileDefinition } from "../access-control";
 import { modulesFromPermissions, resolveLegacyAccessProfileId } from "../access-control";
 import { authJsonFetch } from "../utils/authApi";
+import AdminResetPasswordModal from "./AdminResetPasswordModal";
 
 interface ModuleCatalogItem {
   id: AccessModuleId;
@@ -78,6 +79,7 @@ export default function AccessProfileManagement({
   const [search, setSearch] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [resetPasswordTarget, setResetPasswordTarget] = useState<PortalUser | null>(null);
 
   const loadProfiles = async (preferredId?: string) => {
     setLoading(true);
@@ -409,12 +411,14 @@ export default function AccessProfileManagement({
                 <th className="text-left p-3">Colaborador</th>
                 <th className="text-left p-3">Cargo profissional</th>
                 <th className="text-left p-3">Perfil de acesso</th>
+                <th className="text-right p-3">Credencial</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredUsers.map((user) => {
                 const currentProfileId = user.accessProfileId || resolveLegacyAccessProfileId(user);
                 const isSelf = Boolean(currentUser?.id && currentUser.id === user.id);
+                const isDismissed = String(user.status || "").trim().toLowerCase() === "desligado";
                 return (
                   <tr key={user.id || user.username}>
                     <td className="p-3">
@@ -443,6 +447,21 @@ export default function AccessProfileManagement({
                         {assigningUserId === user.id && <Loader2 className="h-4 w-4 animate-spin text-blue-600" />}
                       </div>
                     </td>
+                    <td className="p-3 text-right whitespace-nowrap">
+                      {!isSelf && !isDismissed && user.id ? (
+                        <button
+                          type="button"
+                          onClick={() => setResetPasswordTarget(user)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-bold transition-colors"
+                          title="Resetar senha e gerar nova credencial temporária em PDF"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                          <span>Resetar Senha</span>
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400">—</span>
+                      )}
+                    </td>
                   </tr>
                 );
               })}
@@ -450,6 +469,17 @@ export default function AccessProfileManagement({
           </table>
         </div>
       </section>
+
+      <AdminResetPasswordModal
+        targetUser={resetPasswordTarget}
+        onClose={() => setResetPasswordTarget(null)}
+        onSuccess={({ collaboratorName, username }) => {
+          setError("");
+          setNotice(
+            `Nova senha temporária gerada para ${collaboratorName} (@${username}). No próximo acesso será solicitada a troca obrigatória da senha.`,
+          );
+        }}
+      />
     </div>
   );
 }
