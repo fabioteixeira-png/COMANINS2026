@@ -2124,15 +2124,27 @@ export async function saveCalibrationDoc(data: {
     );
   }
 
+  const effectiveCalibrationLocation = isFieldCalibrationModality(data.calibrationLocation)
+    ? CALIBRATION_LOCATION_FIELD
+    : CALIBRATION_LOCATION_LABORATORY;
+  const isFieldModality = effectiveCalibrationLocation === CALIBRATION_LOCATION_FIELD;
+
   const now = new Date();
   const automaticCalibrationDate = new Date(
     now.getTime() - now.getTimezoneOffset() * 60_000,
   ).toISOString().split('T')[0];
   const requestedCalibrationDate = String(data.calibrationDate || '').trim();
-  if (requestedCalibrationDate && activeInst.manualCalibrationDateAllowed !== true) {
+  if (!isFieldModality && requestedCalibrationDate && activeInst.manualCalibrationDateAllowed !== true) {
     throw new Error('A data manual não está liberada para este instrumento.');
   }
-  const calibrationDate = requestedCalibrationDate || automaticCalibrationDate;
+  if (isFieldModality && !requestedCalibrationDate) {
+    throw new Error(
+      'Para calibração em campo, informe manualmente a data efetiva da calibração na ficha (não utiliza automaticamente a data do sistema).',
+    );
+  }
+  const calibrationDate = isFieldModality
+    ? requestedCalibrationDate
+    : requestedCalibrationDate || automaticCalibrationDate;
   const parsedCalibrationDate = new Date(`${calibrationDate}T12:00:00.000Z`);
   if (
     !/^\d{4}-\d{2}-\d{2}$/.test(calibrationDate) ||
@@ -2144,11 +2156,6 @@ export async function saveCalibrationDoc(data: {
   if (calibrationDate > automaticCalibrationDate) {
     throw new Error('A data da calibração não pode estar no futuro.');
   }
-
-  const effectiveCalibrationLocation = isFieldCalibrationModality(data.calibrationLocation)
-    ? CALIBRATION_LOCATION_FIELD
-    : CALIBRATION_LOCATION_LABORATORY;
-  const isFieldModality = effectiveCalibrationLocation === CALIBRATION_LOCATION_FIELD;
 
   const resolvedUnitName = isFieldModality
     ? String(data.operationalUnitName || activeInst.operationalUnitName || '').trim() || undefined

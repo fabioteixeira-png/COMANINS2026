@@ -306,7 +306,7 @@
                                       <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-col sm:flex-row sm:items-end gap-3">
                                         <div className="flex-1">
                                           <label className="block text-slate-700 font-bold mb-1 text-xs">
-                                            Data Efetiva da Calibração em Campo{" "}
+                                            Data Efetiva da Calibração em Campo (Inserção Manual){" "}
                                             <span className="text-red-500">*</span>
                                           </label>
                                           <input
@@ -321,7 +321,7 @@
                                           />
                                         </div>
                                         <p className="text-[10px] text-slate-500 sm:max-w-xs">
-                                          Utilizada para vincular automaticamente o RAC do dia real da calibração (nunca a data de digitação).
+                                          Informe manualmente o dia real em que a calibração foi executada em campo (não utiliza automaticamente a data do sistema; vincula ao RAC do dia executado).
                                         </p>
                                       </div>
                                     )}
@@ -2235,6 +2235,24 @@
                               .map((id) => referenceStandards.find((s) => s.id === id))
                               .filter(Boolean) as ReferenceStandard[];
 
+                            const isLiveFieldBench = isFieldCalibrationModality(benchCalibrationLocation);
+                            const liveBenchRacMatch =
+                              isLiveFieldBench && benchEnvironmentalStatus !== "not_required"
+                                ? matchFieldEnvironmentalRecordForCalibration({
+                                    instrument: activeInst,
+                                    fieldEnvironmentalRecords,
+                                    client: clients.find((c) => c.id === activeInst.clientId),
+                                    explicitServiceDate: normalizeDateIsoOnly(benchCalibrationDate),
+                                    explicitUnitId: benchOperationalUnitId,
+                                    explicitUnitName: benchOperationalUnitName,
+                                    explicitPeriodStart: benchFieldPeriodStart,
+                                    explicitPeriodEnd: benchFieldPeriodEnd,
+                                    explicitRacId: benchSelectedRacId,
+                                    explicitCalibrationLocation: CALIBRATION_LOCATION_FIELD,
+                                    ignoreInstrumentLastDateFallback: true,
+                                  })
+                                : null;
+
                             const liveTxEval = evaluateTransmitterCalibrationCurve({
                               points: benchTransmitterPoints,
                               pvMin: minRaw,
@@ -2250,7 +2268,9 @@
                               selectedPressureProfileId: benchSelectedPressureProfileId || undefined,
                               selectedElectricalProfileId: benchSelectedElectricalProfileId || undefined,
                               fieldEnvironmentalContext: {
-                                isFieldCalibration: isFieldCalibrationModality(benchCalibrationLocation),
+                                isFieldCalibration: isLiveFieldBench,
+                                rac: liveBenchRacMatch?.rac || null,
+                                snapshot: liveBenchRacMatch?.snapshot || null,
                                 reportTemperatureC: parseOptionalFiniteNumber(benchTemperature),
                                 reportHumidityPct: parseOptionalFiniteNumber(benchHumidity),
                               },

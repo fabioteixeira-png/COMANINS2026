@@ -5866,9 +5866,11 @@ export function resolveEffectiveCalibrationServiceDate(options: {
   report?: Partial<CalibrationReport> | null;
   instrument?: Partial<Instrument> | null;
   explicitServiceDate?: string | null;
+  ignoreInstrumentLastDateFallback?: boolean;
 }): string {
   const fromExplicit = normalizeDateIsoOnly(options.explicitServiceDate);
   if (fromExplicit) return fromExplicit;
+  if (options.ignoreInstrumentLastDateFallback) return '';
   const fromReportCalDate = normalizeDateIsoOnly((options.report as any)?.calibrationDate);
   if (fromReportCalDate) return fromReportCalDate;
   const fromReport = normalizeDateIsoOnly(options.report?.date);
@@ -5916,10 +5918,16 @@ export function matchFieldEnvironmentalRecordForCalibration(options: {
   explicitPeriodStart?: string | null;
   explicitPeriodEnd?: string | null;
   explicitRacId?: string | null;
+  explicitCalibrationLocation?: string | null;
+  ignoreInstrumentLastDateFallback?: boolean;
   mandatoryEffectiveDate?: string;
 }): FieldRacMatchResult {
   const { instrument, report, fieldEnvironmentalRecords } = options;
-  const modality = getCalibrationModalityRequirements({ report, instrument });
+  const modality = getCalibrationModalityRequirements({
+    report,
+    instrument,
+    explicitLocation: options.explicitCalibrationLocation,
+  });
 
   if (!modality.isFieldCalibration) {
     return {
@@ -5944,6 +5952,7 @@ export function matchFieldEnvironmentalRecordForCalibration(options: {
     report,
     instrument,
     explicitServiceDate: options.explicitServiceDate,
+    ignoreInstrumentLastDateFallback: options.ignoreInstrumentLastDateFallback,
   });
 
   const cutoverDate = options.mandatoryEffectiveDate || RAC_MANDATORY_EFFECTIVE_DATE;

@@ -46,6 +46,7 @@ import {
   computeFieldRacDemandIndicators,
   formatCertificateEnvironmentalConditions,
   isFieldCalibrationModality,
+  CALIBRATION_LOCATION_FIELD,
   parseOptionalFiniteNumber,
 } from '../types';
 import {
@@ -2232,6 +2233,8 @@ export const FieldCalibrationRacBenchPanel: React.FC<FieldCalibrationRacBenchPan
         explicitPeriodStart: periodStart,
         explicitPeriodEnd: periodEnd,
         explicitRacId: selectedRacId,
+        explicitCalibrationLocation: CALIBRATION_LOCATION_FIELD,
+        ignoreInstrumentLastDateFallback: true,
       }),
     [
       instrument,

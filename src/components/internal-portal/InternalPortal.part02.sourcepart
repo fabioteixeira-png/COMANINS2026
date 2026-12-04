@@ -2523,10 +2523,15 @@
                                       : "Aguardando Calibração";
 
                                   setBenchCalibrationDate(
-                                    instrumentReady.manualCalibrationDateAllowed
-                                      ? instrumentReady.reissueSuggestedCalibrationDate ||
-                                          currentCalibrationDate()
-                                      : currentCalibrationDate(),
+                                    instrumentReady.calibrationLocation === CALIBRATION_LOCATION_FIELD
+                                      ? normalizeDateIsoOnly(
+                                          instrumentReady.reissueSuggestedCalibrationDate ||
+                                            instrumentReady.lastCalibrationDate,
+                                        ) || ""
+                                      : instrumentReady.manualCalibrationDateAllowed
+                                        ? instrumentReady.reissueSuggestedCalibrationDate ||
+                                            currentCalibrationDate()
+                                        : currentCalibrationDate(),
                                   );
 
                                   if (

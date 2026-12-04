@@ -4519,7 +4519,7 @@ Status atual: ${e.status}.`,
         setBenchSelectedRacId(inst.fieldEnvironmentalRecordId || "");
         if (initialLocation === CALIBRATION_LOCATION_FIELD) {
           setBenchCalibrationDate(
-            normalizeDateIsoOnly(inst.lastCalibrationDate) || getCurrentBahiaDateIso(),
+            normalizeDateIsoOnly(inst.reissueSuggestedCalibrationDate || inst.lastCalibrationDate) || "",
           );
         }
         setBenchCalibrationProcedure(
@@ -6427,8 +6427,19 @@ Status atual: ${e.status}.`,
       ? CALIBRATION_LOCATION_FIELD
       : CALIBRATION_LOCATION_LABORATORY;
     setBenchCalibrationLocation(normalizedLocation);
-    if (normalizedLocation !== CALIBRATION_LOCATION_FIELD) {
+    if (normalizedLocation === CALIBRATION_LOCATION_FIELD) {
+      const activeInst = instruments.find((i) => i.id === selectedInstId);
+      const savedFieldDate = normalizeDateIsoOnly(
+        activeInst?.reissueSuggestedCalibrationDate || activeInst?.lastCalibrationDate,
+      );
+      setBenchCalibrationDate((prev) => {
+        if (savedFieldDate) return savedFieldDate;
+        if (!prev || prev === currentCalibrationDate()) return "";
+        return prev;
+      });
+    } else {
       // Ao retornar para Laboratório Permanente, limpa qualquer estado de dispensa ambiental de campo
+      setBenchCalibrationDate((prev) => prev || currentCalibrationDate());
       setBenchEnvironmentalStatus("measured");
       setBenchEnvironmentalJustification("");
       setBenchOperationalUnitId("");
@@ -7382,13 +7393,15 @@ Status atual: ${e.status}.`,
         return;
       }
     } else {
-      // Calibração em Campo: data efetiva não pode ser futura; condições ambientais vêm do RAC
-      if (benchCalibrationDate && !/^\d{4}-\d{2}-\d{2}$/.test(benchCalibrationDate)) {
+      // Calibração em Campo: data efetiva é obrigatória por inserção manual (sem usar data automática do sistema) e não pode ser futura
+      if (!benchCalibrationDate || !/^\d{4}-\d{2}-\d{2}$/.test(benchCalibrationDate)) {
         setBenchSubmitting(false);
-        alert("Informe uma data efetiva de calibração em campo válida.");
+        alert(
+          "Para calibração em campo, informe manualmente a data efetiva da calibração na ficha (o sistema não utiliza automaticamente a data atual).",
+        );
         return;
       }
-      if (benchCalibrationDate && benchCalibrationDate > currentCalibrationDate()) {
+      if (benchCalibrationDate > currentCalibrationDate()) {
         setBenchSubmitting(false);
         alert("A data efetiva de calibração em campo não pode estar no futuro.");
         return;
@@ -7959,8 +7972,7 @@ Status atual: ${e.status}.`,
               : Number(activeInst?.rangeMax) || 0;
           const isFieldModalityBench = isFieldCalibrationModality(benchCalibrationLocation);
           const instClientBench = clients.find((c) => c.id === activeInst?.clientId);
-          const effFieldDateBench =
-            normalizeDateIsoOnly(benchCalibrationDate) || getCurrentBahiaDateIso();
+          const effFieldDateBench = normalizeDateIsoOnly(benchCalibrationDate);
           const benchRacMatchForTx =
             isFieldModalityBench && benchEnvironmentalStatus !== "not_required"
               ? matchFieldEnvironmentalRecordForCalibration({
@@ -7973,6 +7985,8 @@ Status atual: ${e.status}.`,
                   explicitPeriodStart: benchFieldPeriodStart,
                   explicitPeriodEnd: benchFieldPeriodEnd,
                   explicitRacId: benchSelectedRacId,
+                  explicitCalibrationLocation: CALIBRATION_LOCATION_FIELD,
+                  ignoreInstrumentLastDateFallback: true,
                 })
               : null;
           computedTxEval = evaluateTransmitterCalibrationCurve({
@@ -8167,8 +8181,7 @@ Status atual: ${e.status}.`,
               };
             }
             const instClient = clients.find((c) => c.id === activeInst?.clientId);
-            const effFieldDate =
-              normalizeDateIsoOnly(benchCalibrationDate) || getCurrentBahiaDateIso();
+            const effFieldDate = normalizeDateIsoOnly(benchCalibrationDate);
             const racMatch =
               benchEnvironmentalStatus === "not_required"
                 ? null
@@ -8182,6 +8195,8 @@ Status atual: ${e.status}.`,
                     explicitPeriodStart: benchFieldPeriodStart,
                     explicitPeriodEnd: benchFieldPeriodEnd,
                     explicitRacId: benchSelectedRacId,
+                    explicitCalibrationLocation: CALIBRATION_LOCATION_FIELD,
+                    ignoreInstrumentLastDateFallback: true,
                   });
             const resolvedTemp =
               racMatch?.snapshot?.averageTemperatureC ??
@@ -8430,9 +8445,11 @@ Status atual: ${e.status}.`,
     try {
       const activeInst = instruments.find((i) => i.id === selectedInstId);
       const client = clients.find((c) => c.id === activeInst?.clientId);
-      const rncCalibrationDate = activeInst?.manualCalibrationDateAllowed
-        ? benchCalibrationDate
-        : currentCalibrationDate();
+      const isFieldRncModality = isFieldCalibrationModality(benchCalibrationLocation);
+      const rncCalibrationDate =
+        activeInst?.manualCalibrationDateAllowed || isFieldRncModality
+          ? benchCalibrationDate
+          : currentCalibrationDate();
       if (
         !/^\d{4}-\d{2}-\d{2}$/.test(rncCalibrationDate) ||
         rncCalibrationDate > currentCalibrationDate()
@@ -8716,9 +8733,10 @@ Recomenda-se manutenção/diagnóstico, ajuste quando aplicável e posterior rec
             .filter(Boolean) as ReferenceStandard[],
           approved: false,
           materialsUsed: benchMaterialsUsed,
-          calibrationDate: activeInst.manualCalibrationDateAllowed
-            ? rncCalibrationDate
-            : undefined,
+          calibrationDate:
+            activeInst.manualCalibrationDateAllowed || isFieldRncModality
+              ? rncCalibrationDate
+              : undefined,
           rncNumber,
           rncData: newRnc,
         });
