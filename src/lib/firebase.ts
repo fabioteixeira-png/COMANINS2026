@@ -6844,10 +6844,21 @@ export async function applyCompletedRacToUnissuedReportsDoc(
   const updatedReportIds: string[] = [];
   const skippedIssuedCerts: string[] = [];
   const nowIso = new Date().toISOString();
+  const racUnitNorm = normalizeOperationalUnitId(rac.unitId || rac.unitName);
+  const racDateNorm = normalizeDateIsoOnly(rac.serviceDate);
+
+  const instrumentById = new Map<string, Instrument>();
+  for (const inst of instruments || []) {
+    if (inst && !inst.isDeleted && inst.id) {
+      instrumentById.set(inst.id, inst);
+    }
+  }
+
+  const pendingUpdates: Array<Promise<void>> = [];
 
   for (const rep of reports || []) {
     if (!rep || rep.isDeleted) continue;
-    const inst = (instruments || []).find((i) => i.id === rep.instrumentId && !i.isDeleted) || null;
+    const inst = instrumentById.get(rep.instrumentId) || null;
     if (!inst) continue;
     if (!isFieldCalibrationModality(rep.calibrationLocation || inst.calibrationLocation)) continue;
     if (rep.environmentalConditionStatus === 'not_required') continue;
@@ -6859,8 +6870,8 @@ export async function applyCompletedRacToUnissuedReportsDoc(
     const repDate = normalizeDateIsoOnly(rep.date || inst.lastCalibrationDate);
     if (
       repClientId !== rac.clientId ||
-      repUnitId !== normalizeOperationalUnitId(rac.unitId || rac.unitName) ||
-      repDate !== normalizeDateIsoOnly(rac.serviceDate)
+      repUnitId !== racUnitNorm ||
+      repDate !== racDateNorm
     ) {
       continue;
     }
@@ -6883,25 +6894,31 @@ export async function applyCompletedRacToUnissuedReportsDoc(
     const nextEnvStatus: EnvironmentalConditionStatus =
       snapshot.environmentalEvaluationStatus === 'approved_field' ? 'measured' : 'pending_review';
 
-    try {
-      await updateDoc(
-        doc(db, 'calibrationReports', rep.id),
-        stripUndefinedDeep({
-          fieldEnvironmentalRecordId: rac.id,
-          fieldEnvironmentalRecordRevision: rac.revision || 1,
-          fieldEnvironmentalSnapshot: snapshot,
-          temperature: snapshot.averageTemperatureC,
-          humidity: snapshot.averageRelativeHumidityPct,
-          environmentalConditionStatus: nextEnvStatus,
-          operationalUnitId: rac.unitId,
-          operationalUnitName: rac.unitName,
-          updatedAt: nowIso,
+    const updatePayload = stripUndefinedDeep({
+      fieldEnvironmentalRecordId: rac.id,
+      fieldEnvironmentalRecordRevision: rac.revision || 1,
+      fieldEnvironmentalSnapshot: snapshot,
+      temperature: snapshot.averageTemperatureC,
+      humidity: snapshot.averageRelativeHumidityPct,
+      environmentalConditionStatus: nextEnvStatus,
+      operationalUnitId: rac.unitId,
+      operationalUnitName: rac.unitName,
+      updatedAt: nowIso,
+    });
+
+    pendingUpdates.push(
+      updateDoc(doc(db, 'calibrationReports', rep.id), updatePayload)
+        .then(() => {
+          updatedReportIds.push(rep.id);
+        })
+        .catch((err) => {
+          console.warn(`Não foi possível sincronizar o RAC ${rac.racCode} no relatório ${rep.id}:`, err);
         }),
-      );
-      updatedReportIds.push(rep.id);
-    } catch (err) {
-      console.warn(`Não foi possível sincronizar o RAC ${rac.racCode} no relatório ${rep.id}:`, err);
-    }
+    );
+  }
+
+  if (pendingUpdates.length > 0) {
+    await Promise.all(pendingUpdates);
   }
 
   return { updatedReportIds, skippedIssuedCerts };

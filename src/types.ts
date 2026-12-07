@@ -6278,13 +6278,51 @@ export function computeFieldRacDemandIndicators(options: {
 }): FieldRacDemandIndicators {
   const cutoverDate = options.mandatoryEffectiveDate || RAC_MANDATORY_EFFECTIVE_DATE;
   const activeInstruments = (options.instruments || []).filter((i) => i && !i.isDeleted);
-  const activeReports = (options.reports || []).filter((r) => r && !r.isDeleted);
-  const reportsByInst = new Map<string, CalibrationReport[]>();
 
-  for (const r of activeReports) {
-    const arr = reportsByInst.get(r.instrumentId) || [];
-    arr.push(r);
-    reportsByInst.set(r.instrumentId, arr);
+  // O(P) single pass to find the latest active report per instrument without sorting
+  const latestReportByInst = new Map<string, CalibrationReport>();
+  const latestReportKeyByInst = new Map<string, string>();
+  for (const r of options.reports || []) {
+    if (!r || r.isDeleted || !r.instrumentId) continue;
+    const key = String(r.updatedAt || r.date || '');
+    const prevKey = latestReportKeyByInst.get(r.instrumentId);
+    if (prevKey === undefined || key > prevKey) {
+      latestReportKeyByInst.set(r.instrumentId, key);
+      latestReportByInst.set(r.instrumentId, r);
+    }
+  }
+
+  // O(C) client lookup map
+  const clientsById = new Map<string, Client>();
+  for (const c of options.clients || []) {
+    if (c?.id) clientsById.set(c.id, c);
+  }
+
+  // O(R) group active RACs by clientId so matching only scans the relevant client's RACs
+  const racsByClientId = new Map<string, FieldEnvironmentalRecord[]>();
+  for (const rac of options.fieldEnvironmentalRecords || []) {
+    if (!rac || rac.isDeleted || !rac.clientId) continue;
+    let bucket = racsByClientId.get(rac.clientId);
+    if (!bucket) {
+      bucket = [];
+      racsByClientId.set(rac.clientId, bucket);
+    }
+    bucket.push(rac);
+  }
+
+  // O(F) group fieldServiceRecords by clientId when present
+  let fsByClientId: Map<string, Array<{ clientId?: string; unidade?: string; dataServico?: string }>> | null = null;
+  if (Array.isArray(options.fieldServiceRecords) && options.fieldServiceRecords.length > 0) {
+    fsByClientId = new Map();
+    for (const fs of options.fieldServiceRecords) {
+      if (!fs?.clientId) continue;
+      let bucket = fsByClientId.get(fs.clientId);
+      if (!bucket) {
+        bucket = [];
+        fsByClientId.set(fs.clientId, bucket);
+      }
+      bucket.push(fs);
+    }
   }
 
   let totalFieldCalibrationsInScope = 0;
@@ -6296,10 +6334,7 @@ export function computeFieldRacDemandIndicators(options: {
   const groupMap = new Map<string, FieldRacDemandPendingGroup>();
 
   for (const inst of activeInstruments) {
-    const instReports = (reportsByInst.get(inst.id) || []).sort((a, b) =>
-      String(b.updatedAt || b.date || '').localeCompare(String(a.updatedAt || a.date || '')),
-    );
-    const latestReport = instReports[0] || null;
+    const latestReport = latestReportByInst.get(inst.id) || null;
     const modality = getCalibrationModalityRequirements({ report: latestReport, instrument: inst });
     if (!modality.isFieldCalibration) continue;
 
@@ -6318,13 +6353,13 @@ export function computeFieldRacDemandIndicators(options: {
     }
 
     totalFieldCalibrationsInScope += 1;
-    const client = (options.clients || []).find((c) => c.id === inst.clientId) || null;
+    const client = clientsById.get(inst.clientId) || null;
     const match = matchFieldEnvironmentalRecordForCalibration({
       instrument: inst,
       report: latestReport,
-      fieldEnvironmentalRecords: options.fieldEnvironmentalRecords || [],
+      fieldEnvironmentalRecords: racsByClientId.get(inst.clientId) || [],
       client,
-      fieldServiceRecords: options.fieldServiceRecords,
+      fieldServiceRecords: fsByClientId ? fsByClientId.get(inst.clientId) : undefined,
       mandatoryEffectiveDate: cutoverDate,
     });
 
